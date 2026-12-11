@@ -1517,7 +1517,7 @@
         else if (sinDni) { ult = { nombre_completo: sinDni[1].trim(), dni: '', rol: sinDni[2].trim() }; acta.autoridades.push(ult); }
         else if (ult && !ult.rol) ult.rol = x;
       });
-      acta.autoridades.forEach(a => { a.rol = a.rol.replace(/\s+(indefinid[oa]|indefinite|\d+(\s*(años?|ejercicios?))?)$/i, '').trim(); });
+      acta.autoridades.forEach(a => { a.vencimiento = vencimientoDeCargo(acta.fecha, a.rol, null); a.rol = a.rol.replace(/\s+(indefinid[oa]|indefinite|\d+(\s*(años?|ejercicios?))?)$/i, '').trim(); });
       actas.push(acta);
     });
     return actas;
@@ -1570,7 +1570,7 @@
       const u = { tipo: 'INDIVIDUAL', descripcion: 'Presidente: todas las facultades', limitaciones: null, grupo: letra, grupos: [letra], combinaciones: [letra],
         facultades: Object.fromEntries(BASTANTEO_CLAVES.map(k => [k, true])) };
       return { razon_social: cliente.cliente || '', cuit_empresa: cliente.cuit || '', fecha_emision: null, otorgante: { nombre_completo: f.nombre, dni: f.dni || '', fecha_nacimiento: null },
-        apoderados: [persona], usos: [u], presidente: persona, porFirmanteD: true };
+        apoderados: [persona], usos: [u], presidente: persona, porFirmanteD: true, vencimiento: (porActa && porActa.vencimiento) || null };
     });
   }
 
@@ -1586,7 +1586,7 @@
         apoderados: [persona],
         usos: [{ tipo: 'INDIVIDUAL', descripcion: pres.rol + ' según el acta del ' + (acta.fecha || 's/f') + ': todas las facultades (el PDF no trae acreditación de poderes)', limitaciones: null,
           facultades: Object.fromEntries(BASTANTEO_CLAVES.map(k => [k, true])) }],
-        presidente: persona, porActa: true,
+        presidente: persona, porActa: true, vencimiento: pres.vencimiento || null,
       };
     }
     return null;
@@ -1919,6 +1919,15 @@
   const RE_NOMBRE = /^(nombre_completo|full_name|name|nombre)$/i, RE_ID = /identificaci|dni|document|id_number|cuit|cuil|tax/i;
   // Plantilla "Poder" (simple): principal (otorgante), authorized_agents (apoderados), company_name, issue_date.
   // Vencimiento del poder en Complif (expiration_date del documento o fecha_vencimiento del OCR). 2199-12-31 = sin vencimiento.
+  // Vencimiento de un cargo de acta de directorio: expiration_date del documento, o fecha del acta + plazo del mandato ("3 ejercicios", "2 años";
+  // un ejercicio se cuenta como un año).
+  const isoFecha = f => { const s = String(f || '').trim(), a = /^(\d{4})-(\d{2})-(\d{2})/.exec(s), b = /^(\d{2})[\/.-](\d{2})[\/.-](\d{4})/.exec(s); return a ? `${a[1]}-${a[2]}-${a[3]}` : b ? `${b[3]}-${b[2]}-${b[1]}` : null; };
+  const plazoMandatoAnios = rol => { const x = /\b(\d+)\s*(?:a[ñn]os?|ejercicios?)\b/i.exec(String(rol || '')); return x ? Number(x[1]) : null; };
+  const vencimientoDeCargo = (fecha, rol, delDocumento) => {
+    if (delDocumento) return delDocumento;
+    const f = isoFecha(fecha), n = plazoMandatoAnios(rol);
+    return f && n ? `${Number(f.slice(0, 4)) + n}${f.slice(4)}` : null;
+  };
   function vencimientoComplif(doc) {
     const v = String((doc && doc.expiration_date) || (doc && doc.ocr_data_responses && doc.ocr_data_responses.fecha_vencimiento) || '').slice(0, 10);
     return /^\d{4}-\d{2}-\d{2}$/.test(v) && v < '2199-01-01' ? v : null;
@@ -2023,7 +2032,7 @@
       razon_social: complifCampo(doc.ocr_data_responses || doc, ['razon_social', 'company_name']), cuit_empresa: complifNumero(complifCampo(doc.ocr_data_responses || doc, ['cuit_empresa', 'cuit', 'tax_id'])),
       fecha: complifCampo(doc.ocr_data_responses || doc, ['fecha_del_documento', 'fecha_documento', 'fecha', 'document_date', 'issue_date', 'registration_date', 'incorporation_date']),
       estatuto: /^estatuto/i.test(doc.type || '') || undefined,
-      autoridades: lista.map(y => ({ nombre_completo: valor(y, /nombre|name/i), dni: complifDni(valor(y, /identificaci|dni|document|numero|id_number|cuit|cuil|tax/i)), rol: valor(y, /rol|cargo|role|position|title/i) })).filter(a => a.nombre_completo),
+      autoridades: lista.map(y => { const rol = valor(y, /rol|cargo|role|position|title/i), dur = valor(y, /duraci|mandato|term/i); return { nombre_completo: valor(y, /nombre|name/i), dni: complifDni(valor(y, /identificaci|dni|document|numero|id_number|cuit|cuil|tax/i)), rol, vencimiento: vencimientoDeCargo(complifCampo(doc.ocr_data_responses || doc, ['fecha_del_documento', 'fecha_documento', 'fecha', 'document_date', 'issue_date', 'registration_date', 'incorporation_date']), `${rol} ${dur}`, vencimientoComplif(doc)) }; }).filter(a => a.nombre_completo),
       complif: { id: doc.id_document || doc.id || doc.uuid || null, type: doc.type || '', document_type: doc.document_type || '' },
     };
   }
@@ -3052,6 +3061,7 @@
     Object.defineProperty(json, 'mantenidoPese', { value: (poder.mantenidoPese || []).map(r => `${r.fecha_emision || 's/f'}${r.deed_number ? ' (esc. ' + r.deed_number + ')' : ''}`), enumerable: false });
     // Poder complementario (incorpora personas a grupos de un poder anterior): sus usos de firma valen para todo el grupo.
     Object.defineProperty(json, 'complementario', { value: esComplementario(poder), enumerable: false });
+    Object.defineProperty(json, 'origenActa', { value: !!(poder.porActa || poder.porFirmanteD), enumerable: false });
     return json;
   }
 
@@ -3644,7 +3654,7 @@
         const restringida = conConjunta && e.firma_individual && !e.firma_conjunta && usoRestringido(e);
         if (restringida) avisos.push(`No va como regla la firma individual restringida del poder${j.deed_number ? ' esc. ' + j.deed_number : ''}: "${String(e.estructura_de_firma || e.limitaciones || '').slice(0, 140)}".`);
         return !restringida;
-      }).map(e => Object.assign({}, e, { _fecha: j.fecha_emision || '', _deed: j.deed_number || '', _complementario: !!j.complementario,
+      }).map(e => Object.assign({}, e, { _fecha: j.fecha_emision || '', _deed: j.deed_number || '', _complementario: !!j.complementario, vencimiento: j.origenActa ? (e.vencimiento || '') : '',
         _letraEnPoder: new Map((j.apoderados || []).map(a => [a.numero_de_identificacion, letraGrupo(a.grupo)])) }));
     });
     // Control de lectura: si el texto de un uso conjunto nombra un grupo ("con Firma B", "un Tipo de Firma C") que las
@@ -3812,7 +3822,11 @@
       if (!id) avisos.push(`${a.nombre_completo}: sin CUIT/CUIL.`);
       // Con la planilla, la letra que le da a la persona manda; si no tiene, la del poder (o la del agrupamiento).
       const propia = reasignado.get(a.numero_de_identificacion) || (fuente === 'planilla' && f && f.uso && f.uso.grupo);
-      return { cuitCuil: id.length === 11 ? formatoCuit(id) : id, nombre: n.nombre, apellido: n.apellido, estado: 'Activa',
+      // Vencimiento de la persona: el del poder más reciente en que figura (los poderes de actas llevan el vencimiento en la regla).
+      const delPoder = [...(opciones.jsons || [])].filter(j => !j.origenActa && (j.apoderados || []).some(x => x.numero_de_identificacion === a.numero_de_identificacion))
+        .sort((x, y) => String(y.fecha_emision || '').localeCompare(String(x.fecha_emision || '')))[0];
+      const vtoPersona = delPoder && (delPoder.estructuras_de_firma || [])[0] ? (delPoder.estructuras_de_firma[0].vencimiento || null) : null;
+      return { cuitCuil: id.length === 11 ? formatoCuit(id) : id, nombre: n.nombre, apellido: n.apellido, estado: 'Activa', fechaVencimiento: vtoPersona,
         grupos: propia ? [propia] : [...new Set(String(a.grupo).split(',').map(x => ren(x.trim())).filter(Boolean))].sort() };
     });
     // Una regla que no se puede cumplir con los firmantes que quedaron (A+A con una sola persona en A; una combinación
@@ -3886,7 +3900,7 @@
       apoderados,
       // Orden: conjuntas indistintas, conjuntas e individuales.
       reglasFirma: opt.lista.sort((a, b) => ['ConjuntaIndistinta', 'Conjunta', 'Individual'].indexOf(a.tipo) - ['ConjuntaIndistinta', 'Conjunta', 'Individual'].indexOf(b.tipo))
-        .map((r, i) => ocultarEnRegla(Object.assign({ referencia: `regla-${i + 1}` }, r), { _vto: r._vto || '', _participantes: r._participantes || [], _gemelaDe: r._gemelaDe || null, _origen: r })),
+        .map((r, i) => ocultarEnRegla(Object.assign({ referencia: `regla-${i + 1}` }, r, { fechaVencimiento: r._vto || null }), { _vto: r._vto || '', _participantes: r._participantes || [], _gemelaDe: r._gemelaDe || null, _origen: r })),
     };
     // La regla equivalente en la otra moneda apunta a la regla ya numerada.
     json.reglasFirma.forEach(r => { if (r._gemelaDe) r._gemelaDe = json.reglasFirma.find(x => x._origen === r._gemelaDe) || null; });
@@ -3946,7 +3960,7 @@
     };
     reglasJson.forEach((r, i) => {
       const regla = { id: r.referencia || `regla-${i + 1}`, tipo: r.tipo, quorum: r.quorum, moneda: r.moneda || null, monto: r.monto == null ? null : r.monto,
-        circuitos: circuitosNormales(r.circuitos), descripcion: r.descripcion || null, vencimiento: r._vto || null,
+        circuitos: circuitosNormales(r.circuitos), descripcion: r.descripcion || null, vencimiento: r._vto || r.fechaVencimiento || null,
         equivalente_de: r._gemelaDe ? (r._gemelaDe.referencia || `regla-${reglasJson.indexOf(r._gemelaDe) + 1}`) : null };
       reglas.push(regla);
       const q = `${regla.id} (${regla.tipo})`;

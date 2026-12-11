@@ -1038,3 +1038,34 @@ test('revocatoria estructurada de Complif: un poder que revoca (revocations) y o
   assert.deepEqual(rv.vigentes.map(p => p.deed_number), ['111']);
   assert.ok(rv.anulados.some(a => a.poder.deed_number === '28' && /revocado/.test(a.motivo)));
 });
+
+test('vencimiento: en los poderes va en la persona (poder más reciente en que figura); en las reglas queda null', () => {
+  const fac = { firmar_cheques: true };
+  const est = txt => ({ facultades: fac, limitaciones: null, tipo_de_firma: 'CONJUNTA', firma_conjunta: true, firma_individual: false, estructura_de_firma: txt, limite_de_operacion: null });
+  const ap = (g, n, id) => ({ grupo: g, nombre_completo: n, numero_de_identificacion: id });
+  const mk = (id, creado, deed, fecha, vto, aps) => ({ type: 'Poder Complejo', status: 'APPROVED', id_document: id, created_at: creado, expiration_date: vto, relations: [{ name: 'EMPRESA PRUEBA SA', type: 'people' }],
+    ocr_data_responses: { otorgante: { nombre_completo: 'OTORGANTE', numero_de_identificacion: 11111111 }, apoderados: aps, deed_number: deed, cuit_empresa: '30000000007', razon_social: 'EMPRESA PRUEBA SA', fecha_emision: fecha, power_attorney_type: 'Poder Especial Bancario',
+      estructuras_de_firma: [est('Dos del Grupo A conjuntamente')], power_attorney_scope: { new: true, revoke: false, complementary: false } } });
+  const viejo = mk('v', '2025-01-01T10:00:00+00:00', '10', '2025-01-01', '2030-01-01', [ap('A', 'Xavier XXXX', 20000001), ap('A', 'Yolanda YYYY', 20000002)]);
+  const nuevo = mk('n', '2026-01-01T10:00:00+00:00', '20', '2026-01-01', '2031-06-30', [ap('A', 'Yolanda YYYY', 20000002), ap('A', 'Walter WWWW', 20000004)]);
+  const r = M.complifDeEmpresa([viejo, nuevo], '30000000007', 'EMPRESA PRUEBA SA');
+  const jsons = r.poderes.map(p => M.jsonPoder(p, null, { todosApoderados: true }));
+  const j = M.jsonBastanteoV1(M.jsonBastanteoUnico(jsons, { cuit: '30000000007', cliente: 'EMPRESA PRUEBA SA' }), null, { fuente: 'complif', jsons });
+  const vto = n => (j.apoderados.find(a => a.apellido.includes(n)) || {}).fechaVencimiento;
+  assert.equal(vto('XXXX'), '2030-01-01');
+  assert.equal(vto('YYYY'), '2031-06-30');   // figura en los dos: vale el más reciente
+  assert.equal(vto('WWWW'), '2031-06-30');
+  assert.ok(j.reglasFirma.length && j.reglasFirma.every(x => x.fechaVencimiento === null));
+});
+
+test('vencimiento: el cargo de un acta de directorio vence por plazo del mandato y el vencimiento va en la regla, no en la persona', () => {
+  const acta = { razon_social: 'EMPRESA PRUEBA SA', cuit_empresa: '30000000007', fecha: '2024-05-10', autoridades: [{ nombre_completo: 'Pedro Presidente', dni: '12345678', rol: 'Presidente', vencimiento: '2027-05-10' }] };
+  const pp = M.poderDelPresidente([acta]);
+  assert.equal(pp.vencimiento, '2027-05-10');
+  const jp = M.jsonPoder(pp, null, { todosApoderados: true });
+  assert.equal(jp.origenActa, true);
+  const j = M.jsonBastanteoV1(M.jsonBastanteoUnico([jp], { cuit: '30000000007', cliente: 'EMPRESA PRUEBA SA' }), null, { fuente: 'complif', jsons: [jp] });
+  assert.ok(j.reglasFirma.length);
+  assert.ok(j.reglasFirma.every(x => x.fechaVencimiento === '2027-05-10'));
+  assert.ok(j.apoderados.every(a => a.fechaVencimiento === null));
+});
