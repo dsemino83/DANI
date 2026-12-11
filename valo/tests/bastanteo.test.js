@@ -1019,3 +1019,22 @@ test('optimización: dos cualesquiera de varios grupos con facultades distintas 
   assert.ok([...(porCombo.AA || [])].some(c => c.includes('LYP_FIRMAR_PAGARES')), 'A+A sí');
   assert.ok(![...(porCombo.DD || [])].some(c => c.includes('ECHEQ_FIRMAR')), 'D+D no firma cheques');
 });
+
+test('revocatoria estructurada de Complif: un poder que revoca (revocations) y otorga a la vez anula la escritura que nombra', () => {
+  const fac = { firmar_cheques: true };
+  const est = (txt) => ({ facultades: fac, limitaciones: null, tipo_de_firma: 'CONJUNTA', firma_conjunta: true, firma_individual: false, estructura_de_firma: txt, limite_de_operacion: null });
+  const ap = (g, n, id) => ({ grupo: g, nombre_completo: n, numero_de_identificacion: id });
+  const mk = (id, creado, deed, fecha, extra, aps, ests) => ({ type: 'Poder Complejo', status: 'APPROVED', id_document: id, created_at: creado, relations: [{ name: 'DRACMA INVESTMENTS S.A.', type: 'people' }],
+    ocr_data_responses: Object.assign({ otorgante: { nombre_completo: 'OTORGANTE', numero_de_identificacion: 21954897 }, apoderados: aps, deed_number: deed, cuit_empresa: '30655864799', razon_social: 'DRACMA INVESTMENTS S.A.', fecha_emision: fecha, power_attorney_type: 'Poder Especial', estructuras_de_firma: ests }, extra) });
+  const viejo = mk('v', '2021-02-23T10:00:00+00:00', '28', '2021-02-22', { power_attorney_scope: { new: true, revoke: false, complementary: false } },
+    [ap('A', 'Pedro Viejo', 20000001), ap('A', 'Juan Walker', 26095989)], [est('Dos firmas conjuntas de cualesquiera del Grupo A')]);
+  const nuevo = mk('n', '2024-07-13T10:00:00+00:00', '111', '2024-07-12', {
+    power_attorney_scope: { new: true, revoke: true, complementary: false },
+    revocations: [{ scope: 'WHOLE_POWER', revoked_power: { deed_number: '28', issue_date: '2021-02-22' }, revoked_agents: [], revoked_powers: [] }] },
+    [ap('A', 'Juan Walker', 26095989), ap('A', 'Santiago Lopez Alfaro', 21954897)], [est('Dos firmas conjuntas de cualesquiera del Grupo A')]);
+  const r = M.complifDeEmpresa([viejo, nuevo], '30655864799', 'DRACMA INVESTMENTS S.A.');
+  assert.equal(r.poderes.find(p => p.deed_number === '111').revocaciones[0].deed, '28');
+  const rv = M.aplicarRevocatorias(r.poderes, { hoy: new Date(2026, 11, 1) });
+  assert.deepEqual(rv.vigentes.map(p => p.deed_number), ['111']);
+  assert.ok(rv.anulados.some(a => a.poder.deed_number === '28' && /revocado/.test(a.motivo)));
+});

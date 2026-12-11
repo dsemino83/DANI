@@ -1967,6 +1967,20 @@
     });
     return poder;
   }
+  function revocacionesComplif(rev) {
+    const l = complifJson(rev);
+    if (!Array.isArray(l)) return [];
+    return l.map(x => {
+      const rp = complifJson(x && x.revoked_power) || {};
+      const ag = complifJson(x && x.revoked_agents);
+      return {
+        alcance: String((x && x.scope) || '').toUpperCase(),
+        deed: String(rp.deed_number != null ? rp.deed_number : '').replace(/\D/g, ''),
+        fecha: rp.issue_date || null,
+        agentes: (Array.isArray(ag) ? ag : []).map(a => ({ nombre_completo: a.nombre_completo || a.nombre || '', dni: complifDni(a.numero_de_identificacion || a.dni) })),
+      };
+    }).filter(x => x.deed || x.fecha || x.agentes.length);
+  }
   function poderDesdeComplif(doc) {
     const simple = poderSimpleComplif(doc);
     if (simple) return simple;
@@ -1989,6 +2003,8 @@
       deed_number: ocr.deed_number != null ? String(ocr.deed_number) : '',
       board_resolution_power_attorney: ocr.board_resolution_power_attorney != null ? String(ocr.board_resolution_power_attorney) : '',
       alcance: complifJson(ocr.power_attorney_scope) || null,
+      // Revocaciones estructuradas de Complif (poder revocado: escritura y fecha; alcance WHOLE_POWER o por apoderados).
+      revocaciones: revocacionesComplif(ocr.revocations),
       power_attorney_type: ocr.power_attorney_type || '',
       otorgante: { nombre_completo: otorg.nombre_completo || '', dni: complifDni(otorg.numero_de_identificacion), fecha_nacimiento: otorg.fecha_nacimiento || null },
       apoderados: (complifJson(ocr.apoderados) || []).map(a => ({ nombre_completo: a.nombre_completo || a.nombre || '', dni: complifDni(a.numero_de_identificacion || a.dni), cuit: complifNumero(a.numero_de_identificacion).length === 11 ? complifNumero(a.numero_de_identificacion) : '', grupo: a.grupo ? String(a.grupo).trim().toUpperCase() : null })),
@@ -2861,6 +2877,20 @@
         const tRev = textoPoder(r);
         if (/sometid[oa]s?\s+a|se\s+remite|por\s+reproducida|mientras\s+subsista|poder\s+matriz|escritura\s+matriz/i.test(tRev)
           && (!p.deed_number || new RegExp(`\\b${String(p.deed_number).replace(/\D/g, '')}\\b`).test(tRev) || /matriz/i.test(tRev))) continue;
+        // Revocación estructurada de Complif ("revocations": escritura y fecha del poder revocado): si apunta a este poder, lo revoca
+        // sin depender de que el texto del poder diga "revoca" (el poder que revoca y otorga a la vez no se leía como revocación).
+        const dirigida = (r.revocaciones || []).filter(x => (x.deed && x.deed === String(p.deed_number || '').replace(/\D/g, '') && (!x.fecha || !p.fecha_emision || x.fecha === p.fecha_emision)) || (!x.deed && x.fecha && x.fecha === p.fecha_emision));
+        if (dirigida.length) {
+          const entera = dirigida.some(x => x.alcance === 'WHOLE_POWER' || !x.agentes.length);
+          if (entera) { anulados.push({ poder: p, revocante: r, motivo: `revocado por el poder del ${r.fecha_emision} (esc. ${r.deed_number || 's/n'})` }); return false; }
+          const aSacar = p.apoderados.filter(a => dirigida.some(x => x.agentes.some(g => firmanteDe(g, [{ nombre: a.nombre_completo, dni: a.dni, cuit: a.cuit }]))));
+          if (aSacar.length) {
+            aSacar.forEach(a => quitados.push({ apoderado: a, poder: p, revocante: r, motivo: `revocado por el poder del ${r.fecha_emision}` }));
+            p.apoderados = p.apoderados.filter(a => !aSacar.includes(a));
+            if (!p.apoderados.length) { anulados.push({ poder: p, revocante: r, motivo: `revocación parcial del ${r.fecha_emision}: no le quedan apoderados` }); return false; }
+          }
+          continue;
+        }
         // El revocante sin apoderados leídos (el OCR no los trajo): no se puede saber a quién designa, así que no deja a
         // los anteriores sin poder. Queda el aviso para revisarlo.
         if (!r.apoderados.length && (r.usos || []).some(u => u.tipo)) { if (!avisos.some(a => a.poder === r)) avisos.push({ poder: r, motivo: 'revoca los poderes anteriores, pero no trae apoderados (revisar el OCR): se mantienen los anteriores' }); continue; }
