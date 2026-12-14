@@ -3739,6 +3739,9 @@
         const firmas = new Map();
         personas.forEach(([id, c]) => { const k = c.join(','); if (!firmas.has(k)) firmas.set(k, []); firmas.get(k).push([id, c]); });
         if (firmas.size < 2) return;
+        // El grupo D de la planilla es el del presidente (o quien actúa con todas las facultades): no se separa por facultades;
+        // el sistema de VALO lo carga como un solo grupo.
+        if (letra === 'D' && fuente === 'planilla') return;
         const subgrupos = [...firmas.values()].sort((a, b) => b.length - a.length);
         const base = new Set(subgrupos[0][0][1]);
         // Cada conjunto de facultades distinto toma la letra siguiente a la del grupo (A → B); si hay más, la siguiente a la última

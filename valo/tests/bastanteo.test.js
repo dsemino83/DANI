@@ -1111,3 +1111,19 @@ test('soloDnis (JSON del sistema): solo van las personas cuyo DNI está en el si
   assert.deepEqual(solo.apoderados.map(a => a.nombre_completo).length, 1);
   assert.equal(M.dniDeCuit('20-02222222-4'), '2222222');
 });
+
+test('bastanteo: el grupo D de la planilla (presidente, firma individual) no se separa por facultades; los demás grupos sí', () => {
+  const fila = (n, grupo) => ({ nombre: `Nombre${n} APELLIDO${n}`, cuit: CUIT(n), dni: String(n), ente: '', observacion: `${grupo} INDIVIDUAL`, monto_hasta: null, revocado: false,
+    uso: { grupo, tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: `${grupo} INDIVIDUAL`, limite: null } });
+  const gruposDe = (letra, j) => [...new Set(j.apoderados.map(a => a.grupos.join('/')))].sort();
+  const prueba = letra => {
+    const p1 = poder([persona(1, null)], [uso('INDIVIDUAL', [], ['firmar_cheques', 'tomar_credito_en_pesos'])], { deed_number: '1', fecha_emision: '2020-01-01' });
+    const p2 = poder([persona(2, null)], [uso('INDIVIDUAL', [], ['firmar_cheques'])], { deed_number: '2', fecha_emision: '2021-01-01' });
+    const cliente = { cuit: '30000000007', cliente: 'EMPRESA DE PRUEBA SA', firmantes: [fila(1, letra), fila(2, letra)], marcas: {} };
+    const jsons = [p1, p2].map(p => M.jsonPoder(p, cliente, { todosApoderados: false }));
+    const unico = M.jsonBastanteoUnico(jsons, cliente);
+    return M.jsonBastanteoV1(unico, cliente, { fuente: 'planilla', jsons });
+  };
+  assert.deepEqual(gruposDe('D', prueba('D')), ['D'], 'grupo D: un solo grupo');
+  assert.equal(gruposDe('A', prueba('A')).length, 2, 'grupo A: se separa por facultades');
+});
