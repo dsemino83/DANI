@@ -1090,3 +1090,14 @@ test('alinearConSistema: grupos del sistema, reglas del sistema que faltan y fac
   assert.ok(extra && extra.circuitos.join() === 'CA_ABRIR', 'agrega la regla del sistema que faltaba');
   assert.deepEqual(j.reglasFirma.map(x => x.referencia), ['regla-1', 'regla-2']);
 });
+
+test('alinearConSistema no le saca el vencimiento a una regla ni agrega la del sistema sin vencimiento', () => {
+  const p = poder([persona(1, 'A'), persona(2, 'B')], [uso('CONJUNTA', ['A+B'], ['extraer_fondos'])], { porActa: true, vencimiento: '2027-05-10' });
+  const j = armar([p]);
+  const antes = j.reglasFirma.length;
+  const ref = { apoderados: [], reglasFirma: [{ tipo: 'Conjunta', quorum: 1, moneda: null, monto: null, descripcion: null, circuitos: ['CSEG_ABRIR'], grupos: ['A', 'B'], firmantes: [] }] };
+  M.alinearConSistema(j, ref);
+  assert.equal(j.reglasFirma.length, antes);
+  assert.equal(j.reglasFirma[0].fechaVencimiento, '2027-05-10');
+  assert.ok(j.reglasFirma[0].circuitos.includes('CSEG_ABRIR'));
+});

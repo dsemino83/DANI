@@ -6299,10 +6299,13 @@ try {
     ref.reglasFirma.forEach(q => {
       const g = [...(q.grupos || [])].sort();
       const base = { tipo: q.tipo, quorum: q.quorum, moneda: q.moneda || null, monto: q.monto == null ? null : q.monto, grupos: g };
-      const k = `${firmaDeRegla(base)}|`, ya = porClave.get(k);
-      if (ya) {
-        const faltan = (q.circuitos || []).filter(c => !ya.circuitos.includes(c));
-        if (faltan.length) { ya.circuitos = [...new Set(ya.circuitos.concat(faltan))].sort(); ampliadas++; }
+      // La misma regla de los poderes (con o sin vencimiento): se le suman los circuitos del sistema y conserva su vencimiento. Solo si no
+      // hay ninguna igual se agrega la del sistema, para no dar sin vencimiento lo que un acta o un poder da con vencimiento.
+      const k = `${firmaDeRegla(base)}|`, iguales = lista.filter(x => firmaDeRegla(x) === firmaDeRegla(base));
+      if (iguales.length) {
+        let sumo = false;
+        iguales.forEach(ya => { const faltan = (q.circuitos || []).filter(c => !ya.circuitos.includes(c)); if (faltan.length) { ya.circuitos = [...new Set(ya.circuitos.concat(faltan))].sort(); sumo = true; } });
+        if (sumo) ampliadas++;
         return;
       }
       const nueva = ocultarEnRegla(Object.assign({ referencia: '' }, base, { descripcion: q.descripcion || `${q.tipo} ${g.join('+')} quorum ${q.quorum} (bastanteo del sistema)`,
