@@ -3295,8 +3295,8 @@
   const CIRCUITOS_GEMELOS = { TRF_ENTRE_CTAS_EMP: ['TRF_ENTRE_CUENTAS_EM'], ECHEQ_FIRMAR: ['FIRMAR_CHEQUES'] };
   // Facultades que se dan junto con otra (circuitos distintos): en el bastanteo cargado en el sistema (74 empresas) la pre y la
   // posfinanciación de exportaciones van siempre juntas (66 de 66 reglas), y abrir / cerrar cuenta corriente va con abrir / cerrar
-  // caja de ahorro ("abrir todo tipo de cuentas"; 115 de 122 y 114 de 119 reglas).
-  const CIRCUITOS_ACOMPANANTES = { COMEX_PREFIN_EXPORT: ['COMEX_POSTFIN_EXPORT'], COMEX_POSTFIN_EXPORT: ['COMEX_PREFIN_EXPORT'], CC_ABRIR: ['CA_ABRIR'], CC_CERRAR: ['CA_CERRAR'] };
+  // caja de ahorro ("abrir todo tipo de cuentas"; 115 de 122 y 114 de 119 reglas); y girar en descubierto con solicitar acuerdo en descubierto (93 de 108 reglas).
+  const CIRCUITOS_ACOMPANANTES = { COMEX_PREFIN_EXPORT: ['COMEX_POSTFIN_EXPORT'], COMEX_POSTFIN_EXPORT: ['COMEX_PREFIN_EXPORT'], CC_ABRIR: ['CA_ABRIR'], CC_CERRAR: ['CA_CERRAR'], CC_GIRAR_DESC: ['CC_SOL_ACUERDO_DESC'] };
   const circuitosConGemelos = c => [c].concat(CIRCUITOS_GEMELOS[c] || [], CIRCUITOS_ACOMPANANTES[c] || []).flatMap(x => [x].concat(CIRCUITOS_GEMELOS[x] || []));
   const PARTICULAS_APELLIDO = /^(DE|DEL|LA|LAS|LOS|DI|DA|VAN|VON|MC|MAC|SAN|SANTA)$/;
   // Nombres de pila frecuentes: en "CARLOS MODESTO AGUIAR MARTINEZ" los primeros que son nombres van a nombre y el resto
