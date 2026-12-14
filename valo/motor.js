@@ -2829,11 +2829,11 @@
     const reclamados = new Set(info.bloques.flatMap(b => b.circuitos));
     const notas = [];
     lista.forEach(r => {
-      if (!r.monto || !Array.isArray(r.circuitos)) return;
+      if (!Array.isArray(r.circuitos)) return;
       const permitidos = new Set();
       let coincide = false;
       info.bloques.forEach(b => b.clausulas.forEach(cl => {
-        if (!cl.limite || !pedidasDeClausula(cl, grupoDePersona).some(p => p.buscar(r)) || !montoIgualResumen(r, cl.limite, cotiz)) return;
+        if (!pedidasDeClausula(cl, grupoDePersona).some(p => p.buscar(r)) || !montoIgualResumen(r, cl.limite, cotiz)) return;
         coincide = true;
         (b.circuitos.length ? b.circuitos : r.circuitos.filter(c => !reclamados.has(c))).forEach(c => permitidos.add(c));
       }));
