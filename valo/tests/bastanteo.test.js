@@ -1187,3 +1187,17 @@ test('ajuste regla_agregar repetido no duplica la regla', () => {
   const r = M.aplicarAjustes(j, [{ op: 'regla_agregar', regla, motivo: 'x' }, { op: 'regla_agregar', regla, motivo: 'x' }, { op: 'regla_agregar', regla, motivo: 'x' }]);
   assert.equal(j.reglasFirma.filter(x => (x.grupos || []).join('+') === 'D+E').length, 1);
 });
+
+test('una regla con tope pierde las facultades que otra con la misma firma ejerce con un tope mayor o sin tope', () => {
+  const j = armar([poder([persona(1, 'D'), persona(2, 'E')], [uso('CONJUNTA', ['D+E'], ['firmar_cheques'], { limitaciones: 'Para operaciones hasta USD 30.000.000', estructura_de_firma: 'Para operaciones hasta USD 30.000.000' })])]);
+  const regla = { tipo: 'Conjunta', quorum: 1, grupos: ['D', 'E'], moneda: null, monto: null, circuitos: ['ECHEQ_FIRMAR'], descripcion: 'D+E', firmantes: [] };
+  M.aplicarAjustes(j, [{ op: 'regla_agregar', regla, motivo: 'x' }]);
+  assert.equal(j.reglasFirma.filter(r => r.monto === 30000000).length, 0, 'la de USD 30M queda dominada por la que no tiene tope');
+  assert.ok(j.reglasFirma.some(r => r.monto == null));
+});
+
+test('el plazo al final de la cláusula ("con plazo…", "y con cualquier plazo") no se lee como otro firmante (II+IV, no IV+IV)', () => {
+  const g = 'actuarán en forma conjunta uno cualquiera de los apoderados del Grupo II con otro del mismo Grupo I o del Grupo II o del Grupo III o del Grupo IV';
+  [' con plazo igual o inferior a 36 meses', ' y con cualquier plazo', '; con plazo de 60 días'].forEach(x =>
+    assert.deepEqual(M.gruposDelUso({ descripcion: g + x, tipo: 'CONJUNTA' }).combinaciones, ['I+II', 'II+II', 'II+III', 'II+IV'], x));
+});

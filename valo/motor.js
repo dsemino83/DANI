@@ -1707,6 +1707,8 @@
     const oraciones = String(c).split(RE_CORTE_PARA);
     if (oraciones.length > 1) return oraciones.flatMap(o => combosDeClausula(o, minimo));
     const res = [];
+    // "… o del Grupo IV con plazo igual o inferior a 36 meses" / "… y con cualquier plazo": el plazo no es una firma; su "con" no une a otro grupo.
+    c = String(c).replace(/(?:\by\s+)?\bcon\s+(?:un\s+|el\s+)?(?:cualquier\s+)?plazos?\b[^.;,]*/gi, ' ');
     // Paréntesis: si nombran grupos son otra alternativa; si solo dicen una cantidad ("(dos)", "(2)") quedan como marca.
     let s = String(c);
     for (let i = 0; i < 3 && /\([^()]*\)/.test(s); i++) {
@@ -2843,6 +2845,22 @@
       const antes = r.circuitos.length;
       r.circuitos = r.circuitos.filter(c => permitidos.has(c));
       if (r.circuitos.length < antes) notas.push(`${r.descripcion}: solo las facultades del resumen con ese límite (${r.circuitos.length} de ${antes} circuitos).`);
+    });
+    return notas;
+  }
+  // Para cada facultad (circuito), una regla con tope no aporta nada si otra con la misma firma y el mismo vencimiento tiene un tope mayor
+  // (o ninguno) para ese mismo circuito: se le quita ese circuito. La regla que se queda sin circuitos se descarta (lo hace quien llama).
+  function quitarDominadas(lista) {
+    const mismaFirma = (x, y) => x.tipo === y.tipo && x.quorum === y.quorum && JSON.stringify(x.grupos || []) === JSON.stringify(y.grupos || []) && JSON.stringify(x.firmantes || []) === JSON.stringify(y.firmantes || []) && (x._vto || '') === (y._vto || '');
+    const mayorTope = (g, x) => g.monto == null ? x.monto != null : (x.monto != null && g.moneda === x.moneda && g.monto > x.monto);
+    const notas = [];
+    lista.forEach(x => {
+      if (!x.monto || !Array.isArray(x.circuitos)) return;
+      const mayores = lista.filter(g => g !== x && Array.isArray(g.circuitos) && mismaFirma(g, x) && mayorTope(g, x));
+      const sobran = x.circuitos.filter(c => mayores.some(g => g.circuitos.includes(c)));
+      if (!sobran.length) return;
+      x.circuitos = x.circuitos.filter(c => !sobran.includes(c));
+      notas.push(`${x.descripcion.split(' · ')[0]} hasta ${x.moneda} ${x.monto.toLocaleString('es-AR')}: ${x.circuitos.length ? `se le quitan ${sobran.length} facultades` : 'se descarta'} porque otra regla con la misma firma tiene un tope mayor para ${x.circuitos.length ? 'ellas' : 'todas sus facultades'}.`);
     });
     return notas;
   }
@@ -4095,11 +4113,8 @@
     const opt = optimizarReglas(cumplibles, apoderados);
     restringirPorFacultadesDelResumen(opt.lista, cliente, apoderados, opciones.tc && opciones.tc.tc).forEach(n => avisos.push(n));
     opt.lista = opt.lista.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
-    // Una regla con la misma firma, el mismo vencimiento y circuitos que otra con un tope mayor (o sin tope) no agrega nada: se descarta.
-    const mismaFirma = (x, y) => x.tipo === y.tipo && x.quorum === y.quorum && JSON.stringify(x.grupos || []) === JSON.stringify(y.grupos || []) && JSON.stringify(x.firmantes || []) === JSON.stringify(y.firmantes || []) && (x._vto || '') === (y._vto || '');
-    const mayorTope = (g, x) => g.monto == null ? x.monto != null : (x.monto != null && g.moneda === x.moneda && g.monto > x.monto);
-    const dominadas = opt.lista.filter(x => x.monto && Array.isArray(x.circuitos) && opt.lista.some(g => g !== x && Array.isArray(g.circuitos) && mismaFirma(g, x) && mayorTope(g, x) && x.circuitos.every(c => g.circuitos.includes(c))));
-    if (dominadas.length) { avisos.push(`${dominadas.length === 1 ? 'Se descarta la regla' : 'Se descartan las reglas'} ${dominadas.map(x => `"${x.descripcion.split(' · ')[0]}" hasta ${x.moneda} ${x.monto.toLocaleString('es-AR')}`).join(', ')}: otra regla con la misma firma y las mismas facultades tiene un tope mayor.`); opt.lista = opt.lista.filter(x => !dominadas.includes(x)); }
+    quitarDominadas(opt.lista).forEach(n => avisos.push(n));
+    opt.lista = opt.lista.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
     // Tope en las dos monedas: cada regla con monto va también en la otra moneda al tipo de cambio Com. A 3500
     // (opciones.tc = { tc, fecha }). Sin tipo de cambio, solo la del poder (y se avisa).
     const conMonto = opt.lista.filter(r => r.monto && (r.moneda === 'USD' || r.moneda === 'ARS'));
@@ -6539,6 +6554,11 @@ try {
         return aplicados.push(a);
       }
     });
+    if (aplicados.some(a => a.op === 'regla_agregar') && Array.isArray(json.reglasFirma)) {
+      const notas = quitarDominadas(json.reglasFirma);
+      json.reglasFirma = json.reglasFirma.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
+      if (json.avisos) notas.forEach(n => json.avisos.push(n));
+    }
     return { aplicados, rechazados };
   }
 

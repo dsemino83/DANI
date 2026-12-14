@@ -3249,7 +3249,7 @@
 
   // Resumen técnico del estado del bastanteo (sin facultades ni textos largos) para diagnosticar diferencias del control.
   function diagnosticoBastanteo() {
-    const resumenUso = u => ({ grupo: u.grupo, tipo: u.tipo, combinaciones: u.combinaciones, manual: !!u.manual });
+    const resumenUso = u => ({ grupo: u.grupo, tipo: u.tipo, combinaciones: u.combinaciones, manual: !!u.manual, texto: String(u.descripcion || '').replace(/\s+/g, ' ').slice(0, 700) });
     const d = { version: ($('versionPagina') || {}).textContent, cliente: bast.cliente && { nombre: bast.cliente.cliente, cuit: bast.cliente.cuit, firmantes: bast.cliente.firmantes.map(f => ({ nombre: f.nombre, cuit: f.cuit, dni: f.dni, grupo: f.uso && f.uso.grupo, combinaciones: f.uso && f.uso.combinaciones, tipos: f.uso && f.uso.tipos, texto: f.observacion })) } };
     d.ajustes = ajustesGuardados();
     d.poderes = bast.poderes.map((p, i) => {
