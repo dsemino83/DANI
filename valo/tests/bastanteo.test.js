@@ -1152,3 +1152,19 @@ test('control por facultad: el bloque "FACULTAD: firmas H/ USD n" del resumen se
   assert.match(prest[1].detalle, /otro límite/);
   assert.equal(res[1].filas[0].ok, true, 'Rojas individual hasta USD 100.000 está');
 });
+
+test('combos: una oración "Para…" siguiente no pisa los grupos de la anterior (II+IV, no IV+IV)', () => {
+  const t = 'actuarán en forma conjunta uno cualquiera del Grupo II con otro del mismo Grupo II o del Grupo I o Grupo III o Grupo IV. Para operaciones sin límite de monto y con cualquier plazo, actuarán en forma conjunta dos cualquiera de los integrantes del Grupo I.';
+  assert.deepEqual(M.combosDeClausula(t), [['II', 'II'], ['I', 'II'], ['II', 'III'], ['II', 'IV'], ['I', 'I']]);
+});
+
+test('resumen por facultad: la regla con monto que coincide con una cláusula ejerce solo las facultades de ese bloque', () => {
+  const p = poder([persona(1, 'B'), persona(2, 'B'), persona(3, 'D')], [uso('CONJUNTA', ['B+B', 'B+D'], ['tomar_credito_en_pesos', 'constituir_plazo_fijo', 'firmar_cheques'], { limitaciones: 'Para operaciones hasta USD 30.000.000, conjunta uno del Grupo B con otro del Grupo B o D' })]);
+  const jp = M.jsonPoder(p, null, { todosApoderados: true });
+  const unico = M.jsonBastanteoUnico([jp], { cuit: '30000000007', cliente: 'EMPRESA DE PRUEBA SA' });
+  const facultades = M.bloquesDelResumen([{ hoja: 'r', filas: [['PRÉSTAMOS:'], ['B+B; B+D H/ USD 30.000.000']] }]);
+  const j = M.jsonBastanteoV1(unico, { cliente: 'X', firmantes: [], facultades }, { fuente: 'complif', jsons: [jp] });
+  const r30 = j.reglasFirma.filter(r => r.monto === 30000000);
+  assert.ok(r30.length);
+  r30.forEach(r => assert.deepEqual(r.circuitos.filter(c => !/^CG_CREDITO/.test(c)), [], 'solo circuitos de préstamos'));
+});

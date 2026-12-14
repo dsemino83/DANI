@@ -1700,6 +1700,10 @@
     return out;
   }
   function combosDeClausula(c, minimo = 2) {
+    // Cada oración "Para operaciones … actuarán …" es una cláusula propia: unidas, el "y con cualquier plazo" de una pisaba los
+    // grupos de la anterior (Profertil: "Grupo II con … Grupo IV. Para … dos cualquiera del Grupo I" daba IV+IV en lugar de II+IV).
+    const oraciones = String(c).split(/\.\s+(?=Para\b)/);
+    if (oraciones.length > 1) return oraciones.flatMap(o => combosDeClausula(o, minimo));
     const res = [];
     // Paréntesis: si nombran grupos son otra alternativa; si solo dicen una cantidad ("(dos)", "(2)") quedan como marca.
     let s = String(c);
@@ -2795,6 +2799,51 @@
     });
     return { bloques, cotizacion };
   }
+  const montoIgualResumen = (r, lim, tc) => {
+    if (!lim) return r.monto == null;
+    const u = r.monto == null ? null : r.moneda === 'USD' ? r.monto : (tc && r.moneda === 'ARS' ? r.monto / tc : null);
+    const e = lim.moneda === 'USD' ? lim.monto : (tc ? lim.monto / tc : null);
+    return u != null && e != null && Math.abs(u - e) <= Math.max(1, e * 0.01);
+  };
+  const grupoDePersonaEn = apoderados => nom => {
+    const pal = normalizar(nom).split(' ').filter(w => w.length > 1);
+    const a = (apoderados || []).find(x => pal.length && pal.every(w => normalizar(`${x.nombre} ${x.apellido}`).split(' ').includes(w)));
+    return a ? (a.grupos || [])[0] : null;
+  };
+  // Firmas que pide una cláusula del resumen, cada una con la función que dice si una regla del JSON la cumple (sin mirar el monto).
+  function pedidasDeClausula(cl, grupoDePersona) {
+    const pedidas = [];
+    cl.combos.forEach(c => pedidas.push({ etq: c, buscar: r => { const [a, z] = c.split('+'); const gs = r.grupos || []; return a === z ? r.tipo === 'ConjuntaIndistinta' && r.quorum >= 2 && gs.includes(a) : r.tipo === 'Conjunta' && gs.includes(a) && gs.includes(z); } }));
+    cl.individuales.forEach(g => pedidas.push({ etq: `${g} individual`, buscar: r => r.quorum === 1 && r.tipo !== 'Conjunta' && (r.grupos || []).includes(g) }));
+    cl.personas.forEach(p => { const g = grupoDePersona(p); pedidas.push({ etq: `${p} individual`, buscar: r => r.quorum === 1 && r.tipo !== 'Conjunta' && (g ? (r.grupos || []).includes(g) : (r.firmantes || []).length > 0) }); });
+    if (!pedidas.length) pedidas.push({ etq: cl.texto, buscar: () => false });
+    return pedidas;
+  }
+  // El resumen da los límites por facultad: una regla con monto que coincide con una cláusula del resumen (firma y límite) ejerce solo
+  // las facultades de ese bloque. Las reglas que el resumen no nombra quedan como están (el control por facultad las marca).
+  function restringirPorFacultadesDelResumen(lista, cliente, apoderados, tc) {
+    const info = cliente && cliente.facultades;
+    if (!info || !info.bloques.length) return [];
+    const cotiz = info.cotizacion || tc || null;
+    const grupoDePersona = grupoDePersonaEn(apoderados);
+    const reclamados = new Set(info.bloques.flatMap(b => b.circuitos));
+    const notas = [];
+    lista.forEach(r => {
+      if (!r.monto || !Array.isArray(r.circuitos)) return;
+      const permitidos = new Set();
+      let coincide = false;
+      info.bloques.forEach(b => b.clausulas.forEach(cl => {
+        if (!cl.limite || !pedidasDeClausula(cl, grupoDePersona).some(p => p.buscar(r)) || !montoIgualResumen(r, cl.limite, cotiz)) return;
+        coincide = true;
+        (b.circuitos.length ? b.circuitos : r.circuitos.filter(c => !reclamados.has(c))).forEach(c => permitidos.add(c));
+      }));
+      if (!coincide) return;
+      const antes = r.circuitos.length;
+      r.circuitos = r.circuitos.filter(c => permitidos.has(c));
+      if (r.circuitos.length < antes) notas.push(`${r.descripcion}: solo las facultades del resumen con ese límite (${r.circuitos.length} de ${antes} circuitos).`);
+    });
+    return notas;
+  }
   // Compara cada cláusula del resumen con las reglas del JSON que ejercen esa facultad.
   // json: { apoderados, reglasFirma }. Devuelve [{ facultad, filas: [{ excel, bastanteo, ok, detalle }] }].
   function controlPorFacultad(json, cliente) {
@@ -2803,14 +2852,9 @@
     const reglas = json.reglasFirma || [];
     const tc = info.cotizacion || null;
     const circDe = r => new Set((r.circuitos || []).map(c => (typeof c === 'string' ? c : c.circuito || c.codigo)));
-    const enUsd = r => (r.monto == null ? null : r.moneda === 'USD' ? r.monto : (tc && r.moneda === 'ARS' ? r.monto / tc : null));
-    const montoIgual = (r, lim) => { if (!lim) return r.monto == null; const u = enUsd(r); const e = lim.moneda === 'USD' ? lim.monto : (tc ? lim.monto / tc : null); return u != null && e != null && Math.abs(u - e) <= Math.max(1, e * 0.01); };
+    const montoIgual = (r, lim) => montoIgualResumen(r, lim, tc);
     const txtMonto = r => (r.monto == null ? 'sin límite' : `${r.moneda === 'USD' ? 'USD' : '$'} ${r.monto.toLocaleString('es-AR')}`);
-    const grupoDePersona = nom => {
-      const pal = normalizar(nom).split(' ').filter(w => w.length > 1);
-      const a = (json.apoderados || []).find(x => pal.length && pal.every(w => normalizar(`${x.nombre} ${x.apellido}`).split(' ').includes(w)));
-      return a ? (a.grupos || [])[0] : null;
-    };
+    const grupoDePersona = grupoDePersonaEn(json.apoderados);
     // Facultades generales: los circuitos que no reclama ninguna otra facultad.
     const todos = new Set(reglas.flatMap(r => [...circDe(r)]));
     const reclamados = new Set(info.bloques.flatMap(b => b.circuitos));
@@ -2820,11 +2864,7 @@
       const usadas = new Set();
       const filas = [];
       b.clausulas.forEach(cl => {
-        const pedidas = [];
-        cl.combos.forEach(c => pedidas.push({ etq: c, buscar: r => { const [a, z] = c.split('+'); const gs = r.grupos || []; return a === z ? r.tipo === 'ConjuntaIndistinta' && r.quorum >= 2 && gs.includes(a) : r.tipo === 'Conjunta' && gs.includes(a) && gs.includes(z); } }));
-        cl.individuales.forEach(g => pedidas.push({ etq: `${g} individual`, buscar: r => r.quorum === 1 && r.tipo !== 'Conjunta' && (r.grupos || []).includes(g) }));
-        cl.personas.forEach(p => { const g = grupoDePersona(p); pedidas.push({ etq: `${p} individual`, buscar: r => r.quorum === 1 && r.tipo !== 'Conjunta' && (g ? (r.grupos || []).includes(g) : (r.firmantes || []).length > 0) }); });
-        if (!pedidas.length) pedidas.push({ etq: cl.texto, buscar: () => false });
+        const pedidas = pedidasDeClausula(cl, grupoDePersona);
         pedidas.forEach(p => {
           const lim = cl.limite ? ` H/ ${cl.limite.moneda === 'USD' ? 'USD' : '$'} ${cl.limite.monto.toLocaleString('es-AR')}` : ' sin límite';
           const hallada = rs.find(r => p.buscar(r) && montoIgual(r, cl.limite));
@@ -4040,6 +4080,8 @@
       return c.ok;
     });
     const opt = optimizarReglas(cumplibles, apoderados);
+    restringirPorFacultadesDelResumen(opt.lista, cliente, apoderados, opciones.tc && opciones.tc.tc).forEach(n => avisos.push(n));
+    opt.lista = opt.lista.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
     // Tope en las dos monedas: cada regla con monto va también en la otra moneda al tipo de cambio Com. A 3500
     // (opciones.tc = { tc, fecha }). Sin tipo de cambio, solo la del poder (y se avisa).
     const conMonto = opt.lista.filter(r => r.monto && (r.moneda === 'USD' || r.moneda === 'ARS'));
