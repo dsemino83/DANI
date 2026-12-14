@@ -1102,3 +1102,12 @@ test('presidente del acta con el CUIT de otro firmante en el Excel: sigue siendo
   assert.equal(r.length, 1);
   assert.equal(r[0].apoderados[0].nombre_completo, 'BENJAMIN PEREZ');
 });
+
+test('soloDnis (JSON del sistema): solo van las personas cuyo DNI está en el sistema, aunque estén en el poder', () => {
+  const p = poder([persona(11111111, 'A'), persona(22222222, 'A')], [uso('INDIVIDUAL', ['A'], ['firmar_cheques'])]);
+  const todos = M.jsonPoder(p, null, { todosApoderados: true });
+  const solo = M.jsonPoder(p, null, { todosApoderados: true, soloDnis: new Set([M.dniDeCuit('20-11111111-4')]) });
+  assert.equal(todos.apoderados.length, 2);
+  assert.deepEqual(solo.apoderados.map(a => a.nombre_completo).length, 1);
+  assert.equal(M.dniDeCuit('20-02222222-4'), '2222222');
+});

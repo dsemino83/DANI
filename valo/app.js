@@ -3040,6 +3040,12 @@
   const claveDePoder = p => `${p.deed_number || ''}|${p.fecha_emision || ''}`;
   // Usos manuales del poder + los agregados desde el chat (ajuste "uso_agregar"): llegan al generador, a la vista y a los dos controles.
   const usosDe = (p, ed) => M.usosConManuales(p.usos, ((ed && ed.usosExtra) || []).concat(M.usosDeAjustes(typeof ajustesGuardados === 'function' ? ajustesGuardados() : [], claveDePoder(p))));
+  // Con un JSON del sistema cargado ("Comparar con JSON…") y la casilla tildada, solo van las personas que ya están en ese JSON (por DNI).
+  function soloSistema() {
+    const caja = $('bastSoloSistema');
+    if (!caja || !caja.checked || !bastAnRef) return null;
+    return new Set(bastAnRef.json.apoderados.map(x => M.dniDeCuit(x.cuitCuil != null ? x.cuitCuil : x.numero_de_identificacion)).filter(Boolean));
+  }
   function jsonDe(i, todosApoderados = false) {
     const ed = bast.ediciones[i];
     const cuits = {};
@@ -3051,7 +3057,7 @@
       if ((ed.cuits || {})[d]) cuits[d] = ed.cuits[d];
       else if (!M.cuitPorDni(d, firmantes) && bast.cuitsBase[d]) cuits[d] = bast.cuitsBase[d];
     });
-    return M.jsonPoder(Object.assign({}, p, { usos: usosDe(p, ed) }), bast.cliente, Object.assign({}, ed, { cuits, todosApoderados }));
+    return M.jsonPoder(Object.assign({}, p, { usos: usosDe(p, ed) }), bast.cliente, Object.assign({}, ed, { cuits, todosApoderados, soloDnis: soloSistema() }));
   }
 
   function renderBastanteo() {
@@ -3202,7 +3208,7 @@
   const sinPoder = () => (bast.cliente ? M.firmantesSinPoder(bast.poderes, bast.cliente.firmantes).filter(f => !f.revocado).map(f => {
     const d = String(f.dni || '').replace(/\D/g, ''), c = !f.cuit && d ? (bast.cuitsBase[d] || '') : '';
     return Object.assign({}, f, { onboarding: M.datosOnboarding(f, bast.actas) }, c ? { cuit: c, cuitFuente: bast.fuenteCuit[d] || 'base de entes' } : {});
-  }) : []);
+  }).filter(f => { const s = soloSistema(); return !s || s.has(M.dniDeCuit(f.cuit || f.dni)); }) : []);
   function jsonUnico(todosApoderados = false) { return M.jsonBastanteoUnico(bast.poderes.map((p, i) => jsonDe(i, todosApoderados)), bast.cliente && Object.assign({}, bast.cliente, { sinPoder: sinPoder() })); }
   // Control del resumen (Excel) contra los poderes, firmante por firmante: uso de firma, grupo, conjuntas y límite.
   let ctrlPuntos = [];
@@ -3818,11 +3824,12 @@
       const json = JSON.parse(await f.text());
       if (!json || !Array.isArray(json.reglasFirma) || !Array.isArray(json.apoderados)) throw new Error('No es un JSON de bastanteo 1.0 (falta apoderados o reglasFirma).');
       bastAnRef = { nombre: f.name, json };
+      actualizarSoloSistema();
       renderAnalisis();
       toast('Referencia cargada: tocá Analizar para comparar');
     } catch (err) { informar('JSON de referencia inválido', esc(err.message || err)); }
   });
-  $('bastAnRefNombre').addEventListener('click', e => { if (e.target.id === 'bastAnRefQuitar') { e.preventDefault(); bastAnRef = null; renderAnalisis(); } });
+  $('bastAnRefNombre').addEventListener('click', e => { if (e.target.id === 'bastAnRefQuitar') { e.preventDefault(); bastAnRef = null; actualizarSoloSistema(); renderAnalisis(); } });
   let bastTcAuto = false;
   function renderV1Avisos() {
     if (!bast.poderes.length) { $('bastV1Avisos').innerHTML = ''; sincronizarAnalisis(null); return; }
@@ -3894,6 +3901,12 @@
     catch (err) { $('bastTcEstado').innerHTML = aviso('bad', esc(err.message || err)); }
   });
   ['bastTc', 'bastTcFecha'].forEach(id => $(id).addEventListener('change', refrescarV1));
+  function actualizarSoloSistema(e) {
+    $('bastSoloSistemaCaja').classList.toggle('oculto', !bastAnRef);
+    if (bastAnRef && !(e && e.type === 'change')) $('bastSoloSistema').checked = true;
+    if (bast.poderes.length) { renderV1Avisos(); if (!$('bastUnicoJson').classList.contains('oculto')) $('bastUnicoJson').textContent = JSON.stringify(jsonV1(), null, 2); }
+  }
+  $('bastSoloSistema').addEventListener('change', actualizarSoloSistema);
   $('bastTodosApod').addEventListener('change', () => { buscarCuilesFaltantes(); renderV1Avisos(); if (!$('bastUnicoJson').classList.contains('oculto')) $('bastUnicoJson').textContent = JSON.stringify(jsonV1(), null, 2); });
   $('bastFuenteGrupos').addEventListener('change', () => { renderV1Avisos(); if (!$('bastUnicoJson').classList.contains('oculto')) $('bastUnicoJson').textContent = JSON.stringify(jsonV1(), null, 2); });
   $('btnBastUnico').addEventListener('click', () => {
@@ -3954,7 +3967,7 @@
     $('bastXlsNombre').textContent = 'Arrastrá el Excel o hacé clic';
     $('bastUnicoJson').classList.add('oculto');
     $('bastCorreccion').classList.add('oculto');
-    bastAnRef = null; bastChat = null; bastChats.clear(); cuilBuscado.clear();
+    bastAnRef = null; $('bastSoloSistemaCaja').classList.add('oculto'); bastChat = null; bastChats.clear(); cuilBuscado.clear();
     renderBastanteo();
     toast('Bastanteo limpio: cargá los archivos del próximo cliente');
   });
