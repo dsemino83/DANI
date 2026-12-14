@@ -1174,3 +1174,16 @@ test('monto de un uso con varias oraciones: la de una persona con nombre no le p
   assert.deepEqual(M.montoDeUso(t), { monto: 20000000, moneda: 'USD' });
   assert.deepEqual(M.montoDeUso('Para operaciones hasta USD 5.000, dos del Grupo A'), { monto: 5000, moneda: 'USD' });
 });
+
+test('el corte entre oraciones "Para operaciones…" no depende de la puntuación (II+IV, no IV+IV)', () => {
+  const a = 'Para operaciones hasta USD 30.000.000, actuarán en forma conjunta uno cualquiera de los apoderados del Grupo II con otro del mismo Grupo I o del Grupo II o del Grupo III o del Grupo IV';
+  const b = ' Para operaciones sin límite de monto y con cualquier plazo, actuarán en forma conjunta dos integrantes del Grupo I';
+  ['. ', ' ', '; ', ', '].forEach(sep => assert.deepEqual(M.gruposDelUso({ descripcion: a + sep.trimEnd() + b, tipo: 'CONJUNTA' }).combinaciones, ['I+I', 'I+II', 'II+II', 'II+III', 'II+IV'], JSON.stringify(sep)));
+});
+
+test('ajuste regla_agregar repetido no duplica la regla', () => {
+  const j = armar([poder([persona(1, 'D'), persona(2, 'E')], [uso('CONJUNTA', ['D+D'], ['firmar_cheques'])])]);
+  const regla = { tipo: 'Conjunta', quorum: 1, grupos: ['D', 'E'], moneda: null, monto: null, circuitos: ['TRF_ENTRE_CTAS_EMP'], descripcion: 'D+E', firmantes: [] };
+  const r = M.aplicarAjustes(j, [{ op: 'regla_agregar', regla, motivo: 'x' }, { op: 'regla_agregar', regla, motivo: 'x' }, { op: 'regla_agregar', regla, motivo: 'x' }]);
+  assert.equal(j.reglasFirma.filter(x => (x.grupos || []).join('+') === 'D+E').length, 1);
+});

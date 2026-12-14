@@ -1699,10 +1699,12 @@
     }
     return out;
   }
+  // Corte entre oraciones "Para operaciones … actuarán …": con punto, coma, punto y coma o sin puntuación (el OCR a veces la pierde).
+  const RE_CORTE_PARA = /[\s.;,]+(?=Para\s+operaciones\b)(?<=\S[\s.;,]*)/i;
   function combosDeClausula(c, minimo = 2) {
     // Cada oración "Para operaciones … actuarán …" es una cláusula propia: unidas, el "y con cualquier plazo" de una pisaba los
     // grupos de la anterior (Profertil: "Grupo II con … Grupo IV. Para … dos cualquiera del Grupo I" daba IV+IV en lugar de II+IV).
-    const oraciones = String(c).split(/\.\s+(?=Para\b)/);
+    const oraciones = String(c).split(RE_CORTE_PARA);
     if (oraciones.length > 1) return oraciones.flatMap(o => combosDeClausula(o, minimo));
     const res = [];
     // Paréntesis: si nombran grupos son otra alternativa; si solo dicen una cantidad ("(dos)", "(2)") quedan como marca.
@@ -3570,7 +3572,7 @@
   // Monto de un uso de firma con varias oraciones "Para operaciones hasta … actuará …": las de una persona con nombre ("actuará en forma
   // individual el señor Gabriel Lobianco") no son del uso de grupos y su tope no le toca; vale el primer tope de las demás.
   function montoDeUso(texto) {
-    const oraciones = String(texto || '').replace(/\s+/g, ' ').split(/\.\s+(?=Para\b)/);
+    const oraciones = String(texto || '').replace(/\s+/g, ' ').split(RE_CORTE_PARA);
     if (oraciones.length > 1) {
       const deGrupos = oraciones.filter(o => !(/\bindividual/i.test(o) && !/\b(?:grupo|clase)\b/i.test(o)));
       for (const o of deGrupos.length ? deGrupos : oraciones) { const m = montoDeTexto(o); if (m.monto) return m; }
@@ -3624,7 +3626,7 @@
   const FRASES_SIN_FACULTAD = /afip|impuestos?/;
   function variantesPorClausulas(e) {
     const texto = `${e.estructura_de_firma || ''} ${e.limitaciones || ''}`.replace(/\s+/g, ' ');
-    const trozos = texto.split(/\s*(?:\(\d+\)|;|\.\s+(?=Para\b))\s*/i).filter(t => /\bpara\b/i.test(t));
+    const trozos = texto.split(/\s*(?:\(\d+\)|;|\.\s+(?=Para\b)|(?<=\S)\s+(?=Para\s+operaciones\b))\s*/i).filter(t => /\bpara\b/i.test(t));
     const gruposUso = new Set((e.combinaciones || []).flatMap(c => String(c).split('+')));
     const cl = trozos.map(t => {
       const n = normalizar(t);
@@ -6506,6 +6508,9 @@ try {
         return aplicados.push(a);
       }
       if (a.op === 'regla_agregar') {
+        // Ya hay una regla igual (misma firma, monto y circuitos), sea del poder o de un ajuste anterior: no se repite.
+        const clave = r => JSON.stringify([r.tipo, r.quorum, r.grupos, r.firmantes || [], r.monto == null ? null : r.monto, r.moneda || null, [...(r.circuitos || [])].sort()]);
+        if (rs.some(r => clave(r) === clave(a.regla))) return aplicados.push(a);
         const n = rs.length + 1;
         json.reglasFirma = rs.concat([ocultarEnRegla(Object.assign({ referencia: `ajuste-${n}` }, a.regla), { _vto: '', _participantes: a.regla.tipo === 'Individual' ? a.regla.firmantes : participantes(a.regla.grupos), _gemelaDe: null })]);
         return aplicados.push(a);
