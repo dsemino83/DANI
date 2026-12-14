@@ -1070,37 +1070,6 @@ test('vencimiento: el cargo de un acta de directorio vence por plazo del mandato
   assert.ok(j.apoderados.every(a => a.fechaVencimiento === null));
 });
 
-test('alinearConSistema: grupos del sistema, reglas del sistema que faltan y facultades sumadas', () => {
-  const j = armar([poder([persona(1, 'A'), persona(2, 'B')], [uso('CONJUNTA', ['A+B'], ['extraer_fondos'])])]);
-  const ref = {
-    apoderados: [{ cuitCuil: M.formatoCuit(CUIT(1)), nombre: 'Nombre1', apellido: 'APELLIDO1', grupos: ['B'] }, { cuitCuil: M.formatoCuit(CUIT(2)), nombre: 'Nombre2', apellido: 'APELLIDO2', grupos: ['A'] }],
-    reglasFirma: [
-      { tipo: 'Conjunta', quorum: 1, moneda: null, monto: null, descripcion: null, circuitos: ['CSEG_ABRIR'], grupos: ['A', 'B'], firmantes: [] },
-      { tipo: 'ConjuntaIndistinta', quorum: 1, moneda: null, monto: null, descripcion: null, circuitos: ['CA_ABRIR'], grupos: ['A'], firmantes: [] },
-    ],
-  };
-  const r = M.alinearConSistema(j, ref);
-  assert.equal(r.aplicado, true);
-  const g = n => j.apoderados.find(a => a.apellido === `APELLIDO${n}`).grupos;
-  assert.deepEqual(g(1), ['B']);
-  assert.deepEqual(g(2), ['A']);
-  const conj = j.reglasFirma.find(x => x.tipo === 'Conjunta');
-  assert.ok(conj.circuitos.includes('CSEG_ABRIR') && conj.circuitos.includes('CA_EXTRAER'), 'suma los circuitos de los dos lados');
-  const extra = j.reglasFirma.find(x => x.tipo === 'ConjuntaIndistinta' && x.grupos.join() === 'A');
-  assert.ok(extra && extra.circuitos.join() === 'CA_ABRIR', 'agrega la regla del sistema que faltaba');
-  assert.deepEqual(j.reglasFirma.map(x => x.referencia), ['regla-1', 'regla-2']);
-});
-
-test('alinearConSistema no le saca el vencimiento a una regla ni agrega la del sistema sin vencimiento', () => {
-  const p = poder([persona(1, 'A'), persona(2, 'B')], [uso('CONJUNTA', ['A+B'], ['extraer_fondos'])], { porActa: true, vencimiento: '2027-05-10' });
-  const j = armar([p]);
-  const antes = j.reglasFirma.length;
-  const ref = { apoderados: [], reglasFirma: [{ tipo: 'Conjunta', quorum: 1, moneda: null, monto: null, descripcion: null, circuitos: ['CSEG_ABRIR'], grupos: ['A', 'B'], firmantes: [] }] };
-  M.alinearConSistema(j, ref);
-  assert.equal(j.reglasFirma.length, antes);
-  assert.equal(j.reglasFirma[0].fechaVencimiento, '2027-05-10');
-  assert.ok(j.reglasFirma[0].circuitos.includes('CSEG_ABRIR'));
-});
 
 // ---------------------------------------------------------------- criterio del sistema de VALO para grupos sin letra
 test('sin letra en el poder: personas de poderes distintos y con facultades distintas van todas al grupo A', () => {

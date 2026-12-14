@@ -3360,9 +3360,6 @@
     const todos = $('bastTodosApod').checked;
     sincronizarPlanilla();
     const json = M.jsonBastanteoV1(jsonUnico(todos), bast.cliente, { jsons: bast.poderes.map((p, i) => jsonDe(i, todos)), tc: bastTcActual(), fuente: conLetras ? $('bastFuenteGrupos').value : 'complif' });
-    // Con el bastanteo del sistema de VALO de la empresa (por CUIT): grupos del sistema y sus facultades, sumadas a las de los poderes.
-    const cuitEmp = String((bast.cliente && bast.cliente.cuit) || (bast.poderes[0] && bast.poderes[0].cuit_empresa) || '').replace(/\D/g, '');
-    if (typeof BASTANTEO_SISTEMA !== 'undefined' && BASTANTEO_SISTEMA[cuitEmp]) bast.alineado = M.alinearConSistema(json, BASTANTEO_SISTEMA[cuitEmp]); else bast.alineado = null;
     const r = M.aplicarAjustes(json, ajustesGuardados());
     bast.ajustesResultado = r;
     if (r.aplicados.length) {
