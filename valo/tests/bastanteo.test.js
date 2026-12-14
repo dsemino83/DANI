@@ -1101,3 +1101,17 @@ test('alinearConSistema no le saca el vencimiento a una regla ni agrega la del s
   assert.equal(j.reglasFirma[0].fechaVencimiento, '2027-05-10');
   assert.ok(j.reglasFirma[0].circuitos.includes('CSEG_ABRIR'));
 });
+
+// ---------------------------------------------------------------- criterio del sistema de VALO para grupos sin letra
+test('sin letra en el poder: personas de poderes distintos y con facultades distintas van todas al grupo A', () => {
+  const j = armar([
+    poder([persona(1, null)], [uso('INDIVIDUAL', [], ['firmar_cheques'])], { deed_number: '1', fecha_emision: '2024-01-10' }),
+    poder([persona(2, null)], [uso('INDIVIDUAL', [], ['firmar_cheques', 'solicitar_prestamos'])], { deed_number: '2', fecha_emision: '2025-01-10' }),
+  ]);
+  assert.deepEqual([...new Set(j.apoderados.flatMap(a => a.grupos))], ['A']);
+});
+test('grupos numerados en el poder (1, 2): pasan a letras A, B', () => {
+  const j = armar([poder([persona(1, '1'), persona(2, '1'), persona(3, '2'), persona(4, '2')], [uso('CONJUNTA', ['1+1', '2+2', '1+2'], ['firmar_cheques'])])]);
+  assert.deepEqual([...new Set(j.apoderados.flatMap(a => a.grupos))].sort(), ['A', 'B']);
+  assert.ok(j.reglasFirma.every(r => r.grupos.every(g => /^[AB]$/.test(g))));
+});

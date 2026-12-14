@@ -3168,9 +3168,12 @@
     });
     const grupos = new Map();
     personas.forEach(p => {
+      // Sin letra en el poder (ni descripción de grupo): como en el sistema de VALO, todos van al grupo A, aunque sean de poderes
+      // distintos y con facultades distintas (en los 74 bastanteos del sistema, 11 de 14 empresas con varios poderes sin letra los juntan en A;
+      // los que quedan separados salen de la planilla del cliente).
       const k = p.grupoPoder ? 'G|' + p.grupoPoder + '|' + (p.tipo || '') : p.grupoDesc ? 'D|' + p.grupoDesc + '|' + (p.tipo || '')
-        : (p.tipo || '') + '|' + BASTANTEO_CLAVES.map(c => (p.facultades[c] ? 1 : 0)).join('');
-      if (!grupos.has(k)) grupos.set(k, { nombre: p.grupoPoder, tipo: p.tipo, individual: p.individual, conjunta: p.conjunta,
+        : 'G|A|' + (p.tipo || '');
+      if (!grupos.has(k)) grupos.set(k, { nombre: p.grupoPoder || (p.grupoDesc ? '' : 'A'), tipo: p.tipo, individual: p.individual, conjunta: p.conjunta,
         facultades: Object.assign({}, p.facultades), personas: [], limitaciones: new Set(), escrituras: new Set(), combinaciones: new Set() });
       const g = grupos.get(k);
       // Grupo indicado por el poder: valen las facultades que tenga cualquiera de sus integrantes.
@@ -3183,6 +3186,8 @@
     });
     const lista = [...grupos.values()].sort((a, b) => b.personas.length - a.personas.length);
     if (restringidas.length) lista.filter(g => g.conjunta).forEach(g => restringidas.forEach(x => g.limitaciones.add('Firma individual restringida (no es un grupo aparte): ' + x)));
+    // Automático = ninguna de sus personas trae letra en el poder.
+    lista.forEach(g => { if (g.personas.every(p => !p.grupoPoder) && !g.personas.some(p => p.grupoDesc)) g.auto = true; });
     const usados = new Set(lista.filter(g => g.nombre).map(g => g.nombre));
     let n = 0;
     lista.forEach(g => {
@@ -3644,6 +3649,14 @@
         else avisos.push(`El grupo ${g} de los poderes tiene en la planilla firmantes de los grupos ${[...ls].sort().join(', ')}: cada uno va con la letra de la planilla y las reglas quedan con la del poder.`);
       });
     }
+    // Grupos numerados en el poder ("1", "2"…): el sistema de VALO los pasa a letras en orden (1 → A, 2 → B), si la letra no está tomada.
+    {
+      const nombres = new Set((unico.estructuras_de_firma || []).map(e => String(e.grupo || '')).concat(Object.values(renombre)));
+      [...nombres].filter(g => /^[1-9]$/.test(g) && !renombre[g]).sort().forEach(g => {
+        const l = String.fromCharCode(64 + Number(g));
+        if (!nombres.has(l)) { renombre[g] = l; nombres.add(l); }
+      });
+    }
     const ren = g => renombre[g] || g;
     const reglas = new Map();
     // Con los JSON de cada poder (opciones.jsons) y todos los usos conjuntos con combinaciones, cada regla sale del uso
@@ -3690,8 +3703,12 @@
     {
       const circuitosDe = e => [...new Set(Object.entries(e.facultades || {}).filter(([k, v]) => v && CIRCUITO_DE_CLAVE[k])
         .flatMap(([k]) => circuitosConGemelos(CIRCUITO_DE_CLAVE[k])))].sort();
+      // Sin letra en el poder ni en la planilla (grupo A puesto por la página): como en el sistema de VALO, no se separa por facultades.
+      const idsConLetra = new Set((unico.estructuras_de_firma || []).filter(e => !e.grupoAutomatico).flatMap(e => e.apoderados || []));
       const letraDe = id => { const f = planillaDe.get(id), a = apoderadosU.find(x => x.numero_de_identificacion === id);
-        return (fuente === 'planilla' && f && f.uso && f.uso.grupo) || (a && ren(String(a.grupo).split(',')[0].trim())) || ''; };
+        const dePlanilla = fuente === 'planilla' && f && f.uso && f.uso.grupo;
+        if (!dePlanilla && !idsConLetra.has(id)) return '';
+        return dePlanilla || (a && ren(String(a.grupo).split(',')[0].trim())) || ''; };
       const porPersona = new Map();
       (exacto ? porUso : unico.estructuras_de_firma || []).filter(e => e.firma_individual && !e.firma_conjunta).forEach(e => {
         const c = circuitosDe(e);
