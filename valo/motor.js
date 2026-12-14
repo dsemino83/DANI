@@ -3684,10 +3684,9 @@
       (j.apoderados || []).forEach(a => { const l = letraGrupo(a.grupo); if (l) ultimaLetra.set(a.numero_de_identificacion, l); }));
     const porUso = (opciones.jsons || []).flatMap(j => {
       const conConjunta = (j.estructuras_de_firma || []).some(e => e.firma_conjunta);
-      return (j.estructuras_de_firma || []).filter(e => {
-        const restringida = conConjunta && e.firma_individual && !e.firma_conjunta && usoRestringido(e);
-        if (restringida) avisos.push(`No va como regla la firma individual restringida del poder${j.deed_number ? ' esc. ' + j.deed_number : ''}: "${String(e.estructura_de_firma || e.limitaciones || '').slice(0, 140)}".`);
-        return !restringida;
+      return (j.estructuras_de_firma || []).map(e => {
+        // Firma individual restringida: va como una regla de "cualquiera de todos los grupos" con las facultades concretas del uso, si las tiene.
+        return conConjunta && e.firma_individual && !e.firma_conjunta && usoRestringido(e) ? Object.assign({}, e, { _restringida: true }) : e;
       }).map(e => Object.assign({}, e, { _fecha: j.fecha_emision || '', _deed: j.deed_number || '', _complementario: !!j.complementario, vencimiento: j.origenActa ? (e.vencimiento || '') : '',
         _letraEnPoder: new Map((j.apoderados || []).map(a => [a.numero_de_identificacion, letraGrupo(a.grupo)])) }));
     });
@@ -3725,7 +3724,7 @@
         if (!dePlanilla && !idsConLetra.has(id)) return '';
         return dePlanilla || (a && ren(String(a.grupo).split(',')[0].trim())) || ''; };
       const porPersona = new Map();
-      (exacto ? porUso : unico.estructuras_de_firma || []).filter(e => e.firma_individual && !e.firma_conjunta).forEach(e => {
+      (exacto ? porUso : unico.estructuras_de_firma || []).filter(e => e.firma_individual && !e.firma_conjunta && !e._restringida).forEach(e => {
         const c = circuitosDe(e);
         (e.apoderados || []).forEach(id => { if (letraDe(id)) porPersona.set(id, [...new Set((porPersona.get(id) || []).concat(c))].sort()); });
       });
@@ -3790,6 +3789,15 @@
           : tipo === 'ConjuntaIndistinta' ? (combo === 'individual' ? `Grupo ${grupos.join(' y/o ')} - firma individual` : grupos.length > 1 ? `Firma conjunta: ${combo}` : `Grupo ${grupos[0]} - firma conjunta ${combo}`) : `Firma conjunta ${combo}`;
         reglas.set(k, ocultarEnRegla(Object.assign({ tipo, quorum, moneda: null, monto: null, descripcion, circuitos, grupos, firmantes }, extra), { _vto: vto, _participantes: participantes, _gemelaDe: null, _fecha: e._fecha || '', _deed: e._deed || '', _otraMoneda: nombraOtraMoneda(extra.moneda, `${e.estructura_de_firma || ''} ${e.limitaciones || ''}`) }));
       };
+      if (e._restringida) {
+        const todos = [...new Set(apoderadosU.flatMap(a => String(a.grupo).split(',').map(x => ren(x.trim()))).filter(Boolean))].sort();
+        const texto = String(e.estructura_de_firma || e.limitaciones || '').slice(0, 140);
+        if (circuitos.length && todos.length) {
+          agregar('ConjuntaIndistinta', 1, todos, {}, 'individual', [], apoderadosU.map(a => a.numero_de_identificacion));
+          avisos.push(`Firma individual restringida${e._deed ? ' (esc. ' + e._deed + ')' : ''}: va como una regla de cualquiera de los grupos ${todos.join(', ')} con sus ${circuitos.length} circuitos: "${texto}".`);
+        } else avisos.push(`No va como regla la firma individual restringida del poder${e._deed ? ' esc. ' + e._deed : ''} (sin facultades concretas): "${texto}".`);
+        return;
+      }
       if (e.firma_individual && !e.firma_conjunta) {
         // Quien en un poder posterior pasó a otra letra no puede validarse con la firma individual de un poder más viejo que lo tenía en otra.
         if (e._letraEnPoder) {

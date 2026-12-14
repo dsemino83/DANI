@@ -176,12 +176,20 @@ test('optimización: A+A, B+B y A+B con el mismo monto y las mismas facultades �
   assert.equal(M.modeloBastanteo(j).errores.filter(e => e.nivel === 'error').length, 0);
 });
 
-test('firma individual restringida en un poder con conjunta no va como regla', () => {
+test('firma individual restringida en un poder con conjunta va como regla de cualquiera de los grupos, solo con sus facultades', () => {
   const ap = [persona(1, 'A'), persona(2, 'A')];
   const j = armar([poder(ap, [uso('CONJUNTA', ['A+A'], ['firmar_cheques']),
-    uso('INDIVIDUAL', ['A'], ['solicitar_saldo_de_cuentas'], { limitaciones: 'Podrá ejercer únicamente la facultad de verificar saldos', descripcion: 'Individual (verificar saldos)' })])]);
-  assert.ok(j.reglasFirma.every(r => r.quorum !== 1));
+    uso('INDIVIDUAL', ['A'], ['endosar_cheques'], { limitaciones: 'Podrá ejercer únicamente la facultad de endosar cheques', descripcion: 'Individual (endoso)' })])]);
+  const ind = j.reglasFirma.filter(r => r.quorum === 1);
+  assert.equal(ind.length, 1);
+  assert.deepEqual(ind[0].grupos, ['A']);
+  assert.ok(ind[0].circuitos.length > 0 && !ind[0].circuitos.includes('FIRMAR_CHEQUES'), 'solo las facultades de la individual restringida');
   assert.ok(j.avisos.some(a => /restringida/.test(a)));
+  // Sin facultades que tengan circuito (verificar saldos): no es regla y se avisa.
+  const k = armar([poder(ap, [uso('CONJUNTA', ['A+A'], ['firmar_cheques']),
+    uso('INDIVIDUAL', ['A'], [], { limitaciones: 'Podrá ejercer únicamente la facultad de verificar saldos', descripcion: 'Individual (verificar saldos)' })])]);
+  assert.ok(k.reglasFirma.every(r => r.quorum !== 1));
+  assert.ok(k.avisos.some(a => /restringida/.test(a)));
 });
 
 test('poder vencido no se usa', () => {
@@ -974,12 +982,14 @@ test('quien cambió de letra en un poder posterior no hereda la firma individual
   assert.ok(filas.some(f => f.condicion.startsWith('Una firma de cada grupo: A y B')), 'A+B sigue');
   assert.equal(m.errores.filter(e => e.nivel === 'error').length, 0);
 });
-test('firma individual que solo habilita cobrar, percibir o depositar no es una regla en un poder con firma conjunta (aunque no diga "solo" ni "únicamente")', () => {
+test('firma individual que solo habilita cobrar, percibir o depositar va como regla de cualquiera de los grupos con solo esas facultades (aunque no diga "solo" ni "únicamente")', () => {
   const j = generarOcr([poderOcr('p', '2025-06-26T10:00:00+00:00', '579', '2025-06-26', [apOcr('A', 'Uno APELLIDOA', 20000001), apOcr('A', 'Dos APELLIDOA', 20000002), apOcr('B', 'Tres APELLIDOB', 20000003)],
     [estOcr('CONJUNTA', 'Un Mandatario A con Apoderado B conjuntamente', ['firmar_cheques', 'extraer_fondos']),
      estOcr('INDIVIDUAL', 'Mandatarios A o Apoderados B individualmente (Apartado 2 - Cobrar y Percibir)', ['cobrar_cheques', 'percibir_importes_de_creditos']),
      estOcr('INDIVIDUAL', 'Individual: cualquiera', ['endosar_cheques', 'depositar_echeqs', 'solicitar_saldo_de_cuentas'], 'Solo endosar cheques para depósito')])]);
-  assert.ok(!j.reglasFirma.some(r => r.tipo === 'Individual' || (r.tipo === 'ConjuntaIndistinta' && r.quorum === 1)), JSON.stringify(j.reglasFirma.map(r => r.tipo + r.grupos)));
+  assert.ok(!j.reglasFirma.some(r => r.tipo === 'Individual'), JSON.stringify(j.reglasFirma.map(r => r.tipo + r.grupos)));
+  const rest = j.reglasFirma.filter(r => r.tipo === 'ConjuntaIndistinta' && r.quorum === 1);
+  assert.ok(rest.length >= 1 && rest.every(r => !r.circuitos.includes('FIRMAR_CHEQUES')), 'la regla de cualquiera lleva solo endoso/depósito/saldo/cobro');
   assert.ok(j.reglasFirma.some(r => r.tipo === 'Conjunta' && r.grupos.join() === 'A,B'));
   // En cambio, una individual con facultades de disposición sí es regla.
   const k = generarOcr([poderOcr('q', '2025-06-26T10:00:00+00:00', '1', '2025-06-26', [apOcr('A', 'Uno APELLIDOA', 20000001), apOcr('B', 'Tres APELLIDOB', 20000003)],
