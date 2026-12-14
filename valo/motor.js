@@ -4093,6 +4093,11 @@
     const opt = optimizarReglas(cumplibles, apoderados);
     restringirPorFacultadesDelResumen(opt.lista, cliente, apoderados, opciones.tc && opciones.tc.tc).forEach(n => avisos.push(n));
     opt.lista = opt.lista.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
+    // Una regla con la misma firma, el mismo vencimiento y circuitos que otra con un tope mayor (o sin tope) no agrega nada: se descarta.
+    const mismaFirma = (x, y) => x.tipo === y.tipo && x.quorum === y.quorum && JSON.stringify(x.grupos || []) === JSON.stringify(y.grupos || []) && JSON.stringify(x.firmantes || []) === JSON.stringify(y.firmantes || []) && (x._vto || '') === (y._vto || '');
+    const mayorTope = (g, x) => g.monto == null ? x.monto != null : (x.monto != null && g.moneda === x.moneda && g.monto > x.monto);
+    const dominadas = opt.lista.filter(x => x.monto && Array.isArray(x.circuitos) && opt.lista.some(g => g !== x && Array.isArray(g.circuitos) && mismaFirma(g, x) && mayorTope(g, x) && x.circuitos.every(c => g.circuitos.includes(c))));
+    if (dominadas.length) { avisos.push(`${dominadas.length === 1 ? 'Se descarta la regla' : 'Se descartan las reglas'} ${dominadas.map(x => `"${x.descripcion.split(' · ')[0]}" hasta ${x.moneda} ${x.monto.toLocaleString('es-AR')}`).join(', ')}: otra regla con la misma firma y las mismas facultades tiene un tope mayor.`); opt.lista = opt.lista.filter(x => !dominadas.includes(x)); }
     // Tope en las dos monedas: cada regla con monto va también en la otra moneda al tipo de cambio Com. A 3500
     // (opciones.tc = { tc, fecha }). Sin tipo de cambio, solo la del poder (y se avisa).
     const conMonto = opt.lista.filter(r => r.monto && (r.moneda === 'USD' || r.moneda === 'ARS'));
