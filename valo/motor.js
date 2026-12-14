@@ -2848,19 +2848,18 @@
     });
     return notas;
   }
-  // Para cada facultad (circuito), una regla con tope no aporta nada si otra con la misma firma y el mismo vencimiento tiene un tope mayor
-  // (o ninguno) para ese mismo circuito: se le quita ese circuito. La regla que se queda sin circuitos se descarta (lo hace quien llama).
+  // Una regla con tope no aporta nada si otra con la misma firma y el mismo vencimiento tiene un tope mayor (o ninguno) y todas sus
+  // facultades (el circuito gemelo cuenta como el principal): se descarta quitándole todos los circuitos (lo filtra quien llama).
   function quitarDominadas(lista) {
     const mismaFirma = (x, y) => x.tipo === y.tipo && x.quorum === y.quorum && JSON.stringify(x.grupos || []) === JSON.stringify(y.grupos || []) && JSON.stringify(x.firmantes || []) === JSON.stringify(y.firmantes || []) && (x._vto || '') === (y._vto || '');
     const mayorTope = (g, x) => g.monto == null ? x.monto != null : (x.monto != null && g.moneda === x.moneda && g.monto > x.monto);
+    const norm = r => new Set(circuitosNormales(r.circuitos));
     const notas = [];
-    lista.forEach(x => {
-      if (!x.monto || !Array.isArray(x.circuitos)) return;
-      const mayores = lista.filter(g => g !== x && Array.isArray(g.circuitos) && mismaFirma(g, x) && mayorTope(g, x));
-      const sobran = x.circuitos.filter(c => mayores.some(g => g.circuitos.includes(c)));
-      if (!sobran.length) return;
-      x.circuitos = x.circuitos.filter(c => !sobran.includes(c));
-      notas.push(`${x.descripcion.split(' · ')[0]} hasta ${x.moneda} ${x.monto.toLocaleString('es-AR')}: ${x.circuitos.length ? `se le quitan ${sobran.length} facultades` : 'se descarta'} porque otra regla con la misma firma tiene un tope mayor para ${x.circuitos.length ? 'ellas' : 'todas sus facultades'}.`);
+    lista.filter(x => x.monto && Array.isArray(x.circuitos) && x.circuitos.length).forEach(x => {
+      const cx = norm(x);
+      if (!lista.some(g => g !== x && Array.isArray(g.circuitos) && g.circuitos.length && mismaFirma(g, x) && mayorTope(g, x) && [...cx].every(c => norm(g).has(c)))) return;
+      notas.push(`Se descarta la regla ${x.descripcion.split(' · ')[0]} hasta ${x.moneda} ${x.monto.toLocaleString('es-AR')}: otra regla con la misma firma y las mismas facultades tiene un tope mayor.`);
+      x.circuitos = [];
     });
     return notas;
   }
