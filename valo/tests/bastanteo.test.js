@@ -1115,3 +1115,11 @@ test('grupos numerados en el poder (1, 2): pasan a letras A, B', () => {
   assert.deepEqual([...new Set(j.apoderados.flatMap(a => a.grupos))].sort(), ['A', 'B']);
   assert.ok(j.reglasFirma.every(r => r.grupos.every(g => /^[AB]$/.test(g))));
 });
+
+test('presidente del acta con el CUIT de otro firmante en el Excel: sigue siendo un firmante D sin poder', () => {
+  const poderes = [poder([{ nombre_completo: 'Guido PÉREZ FANO', dni: '32173796', cuit: '20321737960', grupo: null }], [uso('INDIVIDUAL', [], ['firmar_cheques'])])];
+  const f = { nombre: 'BENJAMIN PEREZ', cuit: '20321737960', uso: { grupo: 'D', tipos: ['INDIVIDUAL'], tipo: 'INDIVIDUAL' }, observacion: 'D INDISTINTA' };
+  const r = M.poderesFirmantesD({ cuit: '30000000007', cliente: 'EMPRESA DE PRUEBA SA', firmantes: [f] }, poderes, []);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].apoderados[0].nombre_completo, 'BENJAMIN PEREZ');
+});

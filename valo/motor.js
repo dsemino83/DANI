@@ -1541,10 +1541,17 @@
     }
     return out;
   }
+  // Mismo firmante para el presidente del acta: si el Excel repite el CUIT de otro firmante (Benjamín Pérez con el CUIT de Guido Pérez
+  // Fano), el documento coincide pero son personas distintas y el presidente no tiene poder por eso.
+  const mismoFirmante = (p, f) => {
+    if (!firmanteDe(p, [f])) return false;
+    const a = palabrasNombre(p.nombre_completo), b = palabrasNombre(f.nombre);
+    return a.length < 2 || b.length < 2 || a.filter(w => b.includes(w)).length >= 2 || nombresParecidos(p.nombre_completo, f.nombre);
+  };
   // ¿El poder le da al firmante algún uso de firma? Figurar como apoderado sin que ningún uso lo alcance (el uso es de
   // grupos que no son el suyo) no cuenta: para el control es como no tener poder.
   function conUsoEnPoder(p, f) {
-    const i = (p.apoderados || []).findIndex(a => firmanteDe(a, [f]));
+    const i = (p.apoderados || []).findIndex(a => mismoFirmante(a, f));
     if (i < 0) return false;
     const j = jsonPoder(p, null, { todosApoderados: true });
     const id = (j.apoderados[i] || {}).numero_de_identificacion;
@@ -1558,13 +1565,13 @@
       // "D" es el presidente cuando firma individual (o lo dice el texto / el acta). "D CONJUNTA: A+D, B+D…" con varios
       // firmantes es un grupo D de un poder, no el presidente.
       && ((f.uso && f.uso.grupo === 'D' && !(f.uso.tipos || [f.uso.tipo]).every(t => t === 'CONJUNTA')) || /\bpresident[ea]\b|\bsocio\s+gerente\b/i.test(f.observacion || '')
-        || pres.some(p => firmanteDe(p, [f])) || ((cliente && cliente.presidentes) || []).some(p => firmanteDe({ nombre_completo: p }, [f])))
+        || pres.some(p => mismoFirmante(p, f)) || ((cliente && cliente.presidentes) || []).some(p => firmanteDe({ nombre_completo: p }, [f])))
       && !(poderes || []).some(p => conUsoEnPoder(p, f))).map(f => {
       // Sin grupo en el resumen: grupo A (firma individual con todas las facultades). Si los poderes ya tienen un grupo A
       // con firma individual, se usa la D, para no darles las facultades del presidente a los demás de ese grupo.
       const letra = (f.uso && f.uso.grupo) || (aIndividual ? 'D' : 'A');
       // Presidente por el acta (no por el resumen): el control lo muestra en el punto "Poder".
-      const porActa = pres.find(p => firmanteDe(p, [f]));
+      const porActa = pres.find(p => mismoFirmante(p, f));
       if (porActa) f.presidentePorActa = { rol: porActa.rol || 'Presidente', grupo: letra };
       const persona = { nombre_completo: f.nombre, dni: f.dni || '', cuit: f.cuit || '', grupo: letra };
       const u = { tipo: 'INDIVIDUAL', descripcion: 'Presidente: todas las facultades', limitaciones: null, grupo: letra, grupos: [letra], combinaciones: [letra],
