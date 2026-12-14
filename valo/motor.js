@@ -3763,7 +3763,7 @@
       return v.variantes.map(x => Object.assign({}, e, { facultades: x.facultades, _monto: x.monto }));
     });
     usosAProcesar.forEach(e => {
-      const circuitos = [...new Set(Object.entries(e.facultades || {}).filter(([k, v]) => v && CIRCUITO_DE_CLAVE[k])
+      let circuitos = [...new Set(Object.entries(e.facultades || {}).filter(([k, v]) => v && CIRCUITO_DE_CLAVE[k])
         .flatMap(([k]) => circuitosConGemelos(CIRCUITO_DE_CLAVE[k])))].sort();
       const mt = e._monto || montoDeTexto(`${e.estructura_de_firma || ''} ${e.limitaciones || ''}`);
       const delTexto = mt.monto ? { monto: mt.monto, moneda: mt.moneda } : {};
@@ -3790,6 +3790,9 @@
         reglas.set(k, ocultarEnRegla(Object.assign({ tipo, quorum, moneda: null, monto: null, descripcion, circuitos, grupos, firmantes }, extra), { _vto: vto, _participantes: participantes, _gemelaDe: null, _fecha: e._fecha || '', _deed: e._deed || '', _otraMoneda: nombraOtraMoneda(extra.moneda, `${e.estructura_de_firma || ''} ${e.limitaciones || ''}`) }));
       };
       if (e._restringida) {
+        // Entre grupos no entran consulta de saldos, depósitos ni chequeras: no autorizan movimiento de fondos.
+        const SIN_MOVIMIENTO = ['CONS_SOLICITAR_SALDO', 'ECHEQ_DEPOSITAR', 'VN_DEPOSITAR', 'ECHEQ_SOL_CHEQUERAS', 'ECHEQ_RET_CHEQUERAS', 'VN_RETIRAR'];
+        circuitos = circuitos.filter(c => !SIN_MOVIMIENTO.includes(c));
         const todos = [...new Set(apoderadosU.flatMap(a => String(a.grupo).split(',').map(x => ren(x.trim()))).filter(Boolean))].sort();
         const texto = String(e.estructura_de_firma || e.limitaciones || '').slice(0, 140);
         if (circuitos.length && todos.length) {
