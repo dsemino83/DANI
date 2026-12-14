@@ -1168,3 +1168,9 @@ test('resumen por facultad: la regla con monto que coincide con una cláusula ej
   assert.ok(r30.length);
   r30.forEach(r => assert.deepEqual(r.circuitos.filter(c => !/^CG_CREDITO/.test(c)), [], 'solo circuitos de préstamos'));
 });
+
+test('monto de un uso con varias oraciones: la de una persona con nombre no le pone su tope a las firmas de grupos', () => {
+  const t = 'Para operaciones hasta USD 100.000, actuará en forma individual el señor Juan Pérez. Para operaciones hasta USD 20.000.000, actuarán en forma conjunta uno del Grupo II con otro del Grupo III. Para operaciones superiores a USD 20.000.000, dos del Grupo I.';
+  assert.deepEqual(M.montoDeUso(t), { monto: 20000000, moneda: 'USD' });
+  assert.deepEqual(M.montoDeUso('Para operaciones hasta USD 5.000, dos del Grupo A'), { monto: 5000, moneda: 'USD' });
+});
