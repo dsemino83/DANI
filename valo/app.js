@@ -3228,6 +3228,23 @@
         (p.criterio ? `<div><a href="#" data-ctrl-quitar="${esc(String(p.criterio))}">Quitar el criterio</a></div>` : '') + '</td></tr>'; }).join('')).join('') +
       '</tbody></table></div>' +
       `<label class="campo" style="margin:8px 0 0">Comentario para el criterio que aceptes (opcional: por qué está bien) <input id="ctrlCriterioComentario" placeholder="ej. no hay firma individual en el poder: vale la conjunta"></label>`;
+    $('bastControl').innerHTML += controlPorFacultadHtml();
+  }
+  // Control por facultad: lo que el resumen dice de cada facultad (bloques "PRÉSTAMOS: B+B; B+C H/ USD …") contra las reglas del bastanteo.
+  function controlPorFacultadHtml() {
+    let bloques = [];
+    try { bloques = M.controlPorFacultad(jsonV1(), bast.cliente); } catch (err) { return ''; }
+    if (!bloques.length) return '';
+    const marca = ok => (ok ? '<b style="color:var(--ok)">✓</b>' : '<b style="color:var(--bad)">✗</b>');
+    const dif = bloques.reduce((n, b) => n + b.filas.filter(f => !f.ok).length, 0);
+    const cot = bast.cliente.facultades.cotizacion;
+    return `<h3>Control por facultad</h3>` +
+      aviso(dif ? 'warn' : 'ok', dif ? `<b>${dif} diferencias entre lo que dice el resumen para cada facultad y las reglas del bastanteo.</b>` : 'Cada facultad del resumen coincide con las reglas del bastanteo.') +
+      `<div class="sub" style="margin:4px 0">Los límites en dólares se comparan tal cual${cot ? `; si una regla está en pesos se convierte con la cotización del resumen ($ ${cot.toLocaleString('es-AR')})` : ''}.</div>` +
+      `<div class="tabla-caja"><table><thead><tr><th>Facultad</th><th></th><th>Dice el resumen</th><th>Tiene el bastanteo</th></tr></thead><tbody>` +
+      bloques.map(b => b.filas.map((f, i) => `<tr>${i ? '' : `<td rowspan="${b.filas.length}" style="white-space:normal;max-width:240px"><b>${esc(b.facultad.length > 70 ? b.facultad.slice(0, 70) + '…' : b.facultad)}</b><div class="sub" style="margin:0">${esc(b.circuitos.join(', '))}</div></td>`}<td>${marca(f.ok)}</td><td>${esc(f.excel)}</td>` +
+        `<td style="white-space:normal;max-width:480px">${esc(f.bastanteo)}${f.detalle ? `<div style="color:var(--bad);font-size:12px">${esc(f.detalle)}</div>` : ''}</td></tr>`).join('')).join('') +
+      '</tbody></table></div>';
   }
 
   // Resumen técnico del estado del bastanteo (sin facultades ni textos largos) para diagnosticar diferencias del control.

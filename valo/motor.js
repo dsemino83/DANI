@@ -2198,6 +2198,12 @@
   const claveCriterio = (punto, resumen, poder) => [punto, resumen, poder].map(x => normalizar(String(x == null ? '' : x))).join(' | ');
   function controlResumen(unico, cliente, actas, revocados, criterios) {
     const filas = controlResumenBase(unico, cliente, actas, revocados);
+    // Firmante cuyo uso de firma y límite el resumen deja "según la facultad": se controla en el cuadro por facultad.
+    filas.forEach(f => {
+      const fi = ((cliente && cliente.firmantes) || []).find(x => x.nombre === f.nombre);
+      if (!fi || !fi.porFacultad) return;
+      f.puntos.forEach(p => { if (/^(Uso de firma|Límite|Firmas conjuntas)$/.test(p.punto) && p.ok !== true) { p.ok = null; p.resumen = 'según la facultad'; p.detalle = 'el resumen lo deja según la facultad: ver el control por facultad'; } });
+    });
     if (criterios && criterios.length) {
       const porClave = new Map(criterios.map(c => [claveCriterio(c.punto, c.resumen, c.poder), c]));
       filas.forEach(f => f.puntos.forEach(p => {
@@ -2621,6 +2627,7 @@
       return '';
     };
     const vistos = new Set(), nombreDe = new Map();
+    const clausBloque = new Set(bloquesDelResumen(hojas).bloques.flatMap(b => b.clausulas.map(c => c.texto)));
     hojas.forEach(h => {
       const t = h.filas || [];
       t.forEach((fila, i) => {
@@ -2674,7 +2681,10 @@
             const enteVal = [iEnte, iEnte + 1].map(k => (k > -1 ? String(fila[k] == null ? '' : fila[k]).trim() : '')).find(x => /^\d{2,7}$/.test(x)) || '';
             // Uso de firma del resumen ("B CONJUNTA B+B; B+C") y monto hasta (puede venir corrido una columna).
             const despues = fila.slice(iNom + 1).map(c => (c == null ? '' : String(c).trim()));
-            const observacion = despues.find(c => /\b(individual|conjunta|indistinta)\b/i.test(c)) || '';
+            // Las notas por facultad ("PRÉSTAMOS: ⏎ B+B; B+C H/ USD 30.000.000") comparten fila con los firmantes pero no son de ellos.
+            const deBloque = c => clausBloque.has(String(c).replace(/\s+/g, ' ').trim());
+            const observacion = despues.find(c => /\b(individual|conjunta|indistinta)\b/i.test(c) && !deBloque(c)) || '';
+            const porFacultad = !observacion && despues.some(c => /\bver\b[^()]{0,40}\bfacultad/i.test(c));
             // Sin CUIT/DNI se acepta igual si tiene nombre y ente u observación (el CUIT sale después de la base de entes).
             if (!nombre || /^\d+$/.test(nombre) || !(num || enteVal || observacion)) {
               if (fila.some(c => c != null && String(c).trim())) { if (r.firmantes.length) break; } else if (r.firmantes.length && ++vacias > 1) break;
@@ -2701,7 +2711,7 @@
             const pendiente = c => /\b(?:falta\w*|esperar\w*|espera\w*|pendiente\w*|aguard\w*|a la espera)\b[^.;]{0,30}\brevo/i.test(c) || /\brevoc\w*\s+(?:pendiente|sin\s+formalizar)/i.test(c);
             const revocado = despues.some(c => /\brevoc/i.test(c) && !pendiente(c));
             const revocaPendiente = !revocado && despues.some(c => /\brevoc/i.test(c));
-            const extra = { observacion, monto_hasta: montos.length ? Math.max(...montos) : null, uso: usoDelResumen(observacion), revocado, revocaPendiente: revocaPendiente || undefined, textoRevocacion: revocaPendiente ? despues.find(c => /\brevoc/i.test(c)) : undefined };
+            const extra = { observacion, porFacultad: porFacultad || undefined, monto_hasta: montos.length ? Math.max(...montos) : null, uso: usoDelResumen(observacion), revocado, revocaPendiente: revocaPendiente || undefined, textoRevocacion: revocaPendiente ? despues.find(c => /\brevoc/i.test(c)) : undefined };
             r.firmantes.push(Object.assign(num.length === 11 ? { cuit: num, dni: num.slice(2, 10).replace(/^0+/, ''), ente: enteVal, nombre }
               : { cuit: '', dni: num, ente: enteVal, nombre }, extra));
           }
@@ -2727,7 +2737,108 @@
         });
       });
     });
+    r.facultades = bloquesDelResumen(hojas);
     return r;
+  }
+
+  // ------------------------------------------------------------ CONTROL POR FACULTAD
+  // Algunos resúmenes no dan el uso de firma por firmante sino por facultad: un bloque de notas con el título de la facultad
+  // ("PRÉSTAMOS:") y debajo las firmas que la ejercen ("B+B; B+C; B+D H/ USD 30.000.000", "B INDISTINTA", "LOBIANCO INDIVIDUAL
+  // H/ USD 100.000"). Se lee ese bloque y se controla, facultad por facultad, contra las reglas del JSON de bastanteo.
+  const RE_COTIZ = /\bcot\.?\s*(?:dolar|usd)[^=]*=\s*\$\s*([\d.,]+)/i;
+  const numeroDeTexto = s => Number(String(s).replace(/\.(?=\d{3}\b)/g, '').replace(/,(\d{1,2})$/, '.$1').replace(/,/g, '')) || null;
+  // Circuitos de una facultad por su título: tabla de frases de los poderes + frases propias de los títulos de un resumen.
+  const FRASES_TITULO = [
+    [/cobrar y percibir/, ['cobrar_cheques', 'percibir_importes_de_creditos']],
+    [/fideicomis/, ['celebrar_contratos_fideicomiso']],
+    [/plazos? fijos?|inversiones? financieras?/, ['constituir_plazo_fijo']],
+    [/\bfci\b|fondos? comunes?/, ['constituir_plazo_fijo']],
+  ];
+  function circuitosDeTitulo(titulo) {
+    const n = normalizar(titulo);
+    const claves = [...new Set(FRASES_FACULTADES.concat(FRASES_TITULO).filter(([re]) => re.test(n)).flatMap(([, ks]) => ks))];
+    return [...new Set(claves.flatMap(k => (CIRCUITO_DE_CLAVE[k] ? circuitosConGemelos(CIRCUITO_DE_CLAVE[k]) : [])))].sort();
+  }
+  // Una línea del bloque → firmas que nombra y su límite. "B+B; B+C H/ USD 30.000.000" → combos [B+B, B+C], límite USD 30000000.
+  function clausulaDeFacultad(texto) {
+    const t = String(texto).toUpperCase().replace(/\s+/g, ' ').trim();
+    const m = t.match(/(?:\bH\s*\/|\bHASTA\b)\s*(?:LA SUMA DE\s*)?(U\$S|USD|US\$|\$)?\s*([\d.,]*\d)/);
+    const limite = m ? { monto: numeroDeTexto(m[2]), moneda: /USD|U\$S|US\$/.test(m[1] || '') ? 'USD' : 'ARS' } : null;
+    const sinLim = m ? t.slice(0, m.index) : t;
+    const combos = [...new Set((sinLim.match(/\b[A-Z]\s*\+\s*[A-Z]\b/g) || []).map(c => c.replace(/\s/g, '').split('+').sort().join('+')))];
+    const individuales = [...new Set([...sinLim.matchAll(/\b([A-Z])\s+(?:INDISTINTA|INDIVIDUAL)\b/g)].map(x => x[1]))];
+    const personas = [];
+    const pi = sinLim.match(/^([A-ZÁÉÍÓÚÑ ,.]+?)\s+(?:INDIVIDUAL|INDISTINTA)\b/);
+    if (pi && !individuales.length) pi[1].split(/\s+(?:O|Y|E)\s+|,/).map(x => x.trim()).filter(Boolean).forEach(x => personas.push(x));
+    return { texto: String(texto).replace(/\s+/g, ' ').trim(), combos, individuales, personas, limite };
+  }
+  function bloquesDelResumen(hojas) {
+    const bloques = []; let cotizacion = null;
+    (hojas || []).forEach(h => {
+      const t = h.filas || [];
+      t.forEach((fila, i) => (fila || []).forEach((c, k) => {
+        if (typeof c !== 'string') return;
+        const tit = c.replace(/\s+/g, ' ').trim();
+        if (tit.length < 6 || !/:$/.test(tit) || tit !== tit.toUpperCase() || !circuitosDeTitulo(tit).length && !/operaciones bancarias/.test(normalizar(tit))) return;
+        const clausulas = [];
+        for (const g of t.slice(i + 1)) {
+          const x = (g || [])[k];
+          if (typeof x !== 'string' || !x.trim()) break;
+          if (/:\s*$/.test(x.trim()) && x.trim() === x.trim().toUpperCase()) break;
+          if (/cotizaci|\bcot\.?\s*dolar/i.test(x)) break;
+          const cl = clausulaDeFacultad(x);
+          if (cl.combos.length || cl.individuales.length || cl.personas.length || cl.limite) clausulas.push(cl);
+        }
+        if (clausulas.length) bloques.push({ titulo: tit.replace(/:$/, ''), circuitos: circuitosDeTitulo(tit), clausulas });
+      }));
+      t.forEach(fila => (fila || []).forEach(c => { if (!cotizacion && typeof c === 'string') { const m = c.match(RE_COTIZ); if (m) cotizacion = numeroDeTexto(m[1]); } }));
+    });
+    return { bloques, cotizacion };
+  }
+  // Compara cada cláusula del resumen con las reglas del JSON que ejercen esa facultad.
+  // json: { apoderados, reglasFirma }. Devuelve [{ facultad, filas: [{ excel, bastanteo, ok, detalle }] }].
+  function controlPorFacultad(json, cliente) {
+    const info = cliente && cliente.facultades;
+    if (!info || !info.bloques.length || !json) return [];
+    const reglas = json.reglasFirma || [];
+    const tc = info.cotizacion || null;
+    const circDe = r => new Set((r.circuitos || []).map(c => (typeof c === 'string' ? c : c.circuito || c.codigo)));
+    const enUsd = r => (r.monto == null ? null : r.moneda === 'USD' ? r.monto : (tc && r.moneda === 'ARS' ? r.monto / tc : null));
+    const montoIgual = (r, lim) => { if (!lim) return r.monto == null; const u = enUsd(r); const e = lim.moneda === 'USD' ? lim.monto : (tc ? lim.monto / tc : null); return u != null && e != null && Math.abs(u - e) <= Math.max(1, e * 0.01); };
+    const txtMonto = r => (r.monto == null ? 'sin límite' : `${r.moneda === 'USD' ? 'USD' : '$'} ${r.monto.toLocaleString('es-AR')}`);
+    const grupoDePersona = nom => {
+      const pal = normalizar(nom).split(' ').filter(w => w.length > 1);
+      const a = (json.apoderados || []).find(x => pal.length && pal.every(w => normalizar(`${x.nombre} ${x.apellido}`).split(' ').includes(w)));
+      return a ? (a.grupos || [])[0] : null;
+    };
+    // Facultades generales: los circuitos que no reclama ninguna otra facultad.
+    const todos = new Set(reglas.flatMap(r => [...circDe(r)]));
+    const reclamados = new Set(info.bloques.flatMap(b => b.circuitos));
+    return info.bloques.map(b => {
+      const circ = b.circuitos.length ? b.circuitos : [...todos].filter(c => !reclamados.has(c));
+      const rs = reglas.filter(r => circ.some(c => circDe(r).has(c)));
+      const usadas = new Set();
+      const filas = [];
+      b.clausulas.forEach(cl => {
+        const pedidas = [];
+        cl.combos.forEach(c => pedidas.push({ etq: c, buscar: r => { const [a, z] = c.split('+'); const gs = r.grupos || []; return a === z ? r.tipo === 'ConjuntaIndistinta' && r.quorum >= 2 && gs.includes(a) : r.tipo === 'Conjunta' && gs.includes(a) && gs.includes(z); } }));
+        cl.individuales.forEach(g => pedidas.push({ etq: `${g} individual`, buscar: r => r.quorum === 1 && r.tipo !== 'Conjunta' && (r.grupos || []).includes(g) }));
+        cl.personas.forEach(p => { const g = grupoDePersona(p); pedidas.push({ etq: `${p} individual`, buscar: r => r.quorum === 1 && r.tipo !== 'Conjunta' && (g ? (r.grupos || []).includes(g) : (r.firmantes || []).length > 0) }); });
+        if (!pedidas.length) pedidas.push({ etq: cl.texto, buscar: () => false });
+        pedidas.forEach(p => {
+          const lim = cl.limite ? ` H/ ${cl.limite.moneda === 'USD' ? 'USD' : '$'} ${cl.limite.monto.toLocaleString('es-AR')}` : ' sin límite';
+          const hallada = rs.find(r => p.buscar(r) && montoIgual(r, cl.limite));
+          const mismaFirma = rs.filter(r => p.buscar(r));
+          if (hallada) usadas.add(hallada);
+          mismaFirma.forEach(r => { if (montoIgual(r, cl.limite)) usadas.add(r); });
+          filas.push({ excel: p.etq + lim, bastanteo: hallada ? `${hallada.referencia}: ${txtMonto(hallada)}` : (mismaFirma.length ? mismaFirma.map(r => `${r.referencia}: ${txtMonto(r)}`).join(' · ') : 'no hay regla'), ok: !!hallada,
+            detalle: hallada ? '' : mismaFirma.length ? 'la firma está pero con otro límite' : 'falta la regla de esta firma para esta facultad' });
+        });
+      });
+      const sobran = rs.filter(r => !usadas.has(r));
+      if (sobran.length) filas.push({ excel: '—', bastanteo: sobran.map(r => `${r.referencia} (${(r.grupos || []).join('+')}${r.quorum > 1 ? ' ×' + r.quorum : ''} ${txtMonto(r)})`).join(' · '), ok: false, detalle: 'reglas con esta facultad que el resumen no nombra para ella' });
+      return { facultad: b.titulo, circuitos: circ, filas };
+    });
   }
 
   const formatoCuit = c => { const d = String(c || '').replace(/\D/g, ''); return d.length === 11 ? `${d.slice(0, 2)}-${d.slice(2, 10)}-${d.slice(10)}` : (c || null); };
@@ -6843,7 +6954,7 @@ try {
     leerTxtMeli, bancoMeliDeTxt, bancosParaMeli,
     sqlExtraccionCartera, bookmarkletCartera, scriptPowerShellCartera, comandoTareaCartera, IMPORTES_CARTERA,
     NO_COBIS, ultimoDiaHabil, fechasNoCobis, FCIC_MELI_INICIAL, FERIADOS_AR, diaHabilAnterior, fechasFcicMeli, leerReporteCupones, armarNoCobisFcic, lineaNoCobis, txtNoCobis, loteApiNoCobis, scriptPowerShellNoCobis, scriptPowerShellProbarNoCobis, cmdVerificarNoCobis, scriptPowerShellAgenteNoCobis, cmdEnvioNoCobis,
-    dniDeCuit, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
+    dniDeCuit, bloquesDelResumen, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
     leerCsv, encabezadosEjemplo, leerDefinicionInterfaz, sugerirColumna, detectarHojaInterfaz,
     normalizar, provinciaPorNombre, crearBuscadorBancoPorNombre, round2, aNumero, aFechaSerial, aCodigoBanco,
     fechaDDMMYY, fechaYYYYMMDD, fechaLegible, hoyDDMMYY,

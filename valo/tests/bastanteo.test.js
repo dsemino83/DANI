@@ -1127,3 +1127,28 @@ test('bastanteo: el grupo D de la planilla (presidente, firma individual) no se 
   assert.deepEqual(gruposDe('D', prueba('D')), ['D'], 'grupo D: un solo grupo');
   assert.equal(gruposDe('A', prueba('A')).length, 2, 'grupo A: se separa por facultades');
 });
+
+test('control por facultad: el bloque "FACULTAD: firmas H/ USD n" del resumen se compara con las reglas, sin atribuirse a los firmantes', () => {
+  const R = (referencia, tipo, quorum, grupos, monto) => ({ referencia, tipo, quorum, grupos, moneda: monto == null ? null : 'USD', monto, circuitos: ['CG_CREDITO_PESOS', 'CG_CREDITO_MONEDA_EX', 'PF_CONSTITUIR'] });
+  const filas = [
+    ['', '', '', '', '', '', '', '', '', '', '', 'PRÉSTAMOS:'],
+    ['', '', '', '', '', '', '', '', '', '', '', 'B+B; B+C H/ USD 30.000.000'],
+    ['', '', '', '', '', '', '', '', '', '', '', 'INVERSIONES FINANCIERAS (PLAZOS FIJOS):'],
+    ['', '', '', '', '', '', '', '', '', '', '', 'ROJAS INDIVIDUAL H/ USD 100.000'],
+    ['', '', '', '', '', '', '', '', '', '', '', 'COT.DOLAR AL 11/02/2026= $ 1446 pesos'],
+  ];
+  const fac = M.bloquesDelResumen([{ hoja: 'r', filas }]);
+  assert.equal(fac.cotizacion, 1446);
+  assert.deepEqual(fac.bloques.map(b => b.titulo), ['PRÉSTAMOS', 'INVERSIONES FINANCIERAS (PLAZOS FIJOS)']);
+  assert.deepEqual(fac.bloques[0].clausulas[0].combos, ['B+B', 'B+C']);
+  assert.deepEqual(fac.bloques[0].circuitos, ['CG_CREDITO_MONEDA_EX', 'CG_CREDITO_PESOS']);
+  assert.deepEqual(fac.bloques[1].clausulas[0].personas, ['ROJAS']);
+  const json = { apoderados: [{ nombre: 'Ana', apellido: 'ROJAS', grupos: ['B'] }],
+    reglasFirma: [R('r1', 'ConjuntaIndistinta', 2, ['B'], 30000000), R('r2', 'Conjunta', 1, ['B', 'C'], 20000000), R('r3', 'ConjuntaIndistinta', 1, ['B'], 100000)] };
+  const res = M.controlPorFacultad(json, { facultades: fac });
+  const prest = res[0].filas;
+  assert.equal(prest[0].ok, true, 'B+B hasta USD 30M está');
+  assert.equal(prest[1].ok, false, 'B+C existe pero con otro límite');
+  assert.match(prest[1].detalle, /otro límite/);
+  assert.equal(res[1].filas[0].ok, true, 'Rojas individual hasta USD 100.000 está');
+});
