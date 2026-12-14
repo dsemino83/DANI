@@ -3291,8 +3291,8 @@
   // Circuitos = códigos del catálogo de cada facultad.
   const CIRCUITO_DE_CLAVE = Object.fromEntries(BASTANTEO_CATALOGO.map(c => [c[2], c[0]]));
   // Circuitos que el sistema de destino tiene con dos códigos (van los dos juntos).
-  // FIRMAR_CHEQUES (firma de cheques) es el gemelo de ECHEQ_FIRMAR: la misma facultad con dos códigos.
-  const CIRCUITOS_GEMELOS = { TRF_ENTRE_CTAS_EMP: ['TRF_ENTRE_CUENTAS_EM'], ECHEQ_FIRMAR: ['FIRMAR_CHEQUES'] };
+  // FIRMAR_CHEQUES no es gemelo de ECHEQ_FIRMAR: en el sistema solo va con ECHEQ_FIRMAR en 47 de 112 reglas (en 41 de 65 empresas no está), así que no se agrega solo.
+  const CIRCUITOS_GEMELOS = { TRF_ENTRE_CTAS_EMP: ['TRF_ENTRE_CUENTAS_EM'] };
   // Facultades que se dan junto con otra (circuitos distintos): en el bastanteo cargado en el sistema (74 empresas) la pre y la
   // posfinanciación de exportaciones van siempre juntas (66 de 66 reglas), y abrir / cerrar cuenta corriente va con abrir / cerrar
   // caja de ahorro ("abrir todo tipo de cuentas"; 115 de 122 y 114 de 119 reglas); y girar en descubierto con solicitar acuerdo en descubierto (93 de 108 reglas).
