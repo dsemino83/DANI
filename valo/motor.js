@@ -6249,6 +6249,77 @@ try {
     return (ajustes || []).filter(a => a.op === 'uso_agregar' && (!a.poder || a.poder === poderClave)).map(a => ({ combinaciones: a.combinaciones, limitaciones: a.limitaciones, facultades: a.facultades, descripcion: a.descripcion || undefined }));
   }
   // Aplica la lista de ajustes (ya validados) al JSON 1.0 recién generado. Devuelve { aplicados, rechazados:[{ajuste, motivo}] }.
+  // ------------------------------------------------------------ ALINEACIÓN CON EL BASTANTEO DEL SISTEMA DE VALO
+  // Cuando se tiene el bastanteo que ya está cargado en el sistema (referencia por CUIT de la empresa), el de la página queda
+  // con los GRUPOS del sistema: cada apoderado conserva el grupo que tiene allá, y los grupos de las reglas se renombran en
+  // consecuencia (la letra de la página que agrupa a las mismas personas pasa a la del sistema). Las reglas del sistema que la
+  // página no armó se agregan, y en las reglas que están en los dos se juntan los circuitos (los del sistema y los de los poderes).
+  function alinearConSistema(json, ref) {
+    const res = { aplicado: false, notas: [] };
+    if (!json || !ref || !Array.isArray(ref.reglasFirma)) return res;
+    const dig = x => String(x == null ? '' : x).replace(/\D/g, '');
+    const clave = a => normalizar(`${a.nombre || ''} ${a.apellido || ''}`).split(/\s+/).filter(Boolean).sort().join(' ');
+    const porCuit = new Map(), porNombre = new Map();
+    (ref.apoderados || []).forEach(a => { const c = dig(a.cuitCuil); if (c) porCuit.set(c, a); porNombre.set(clave(a), a); });
+    const buscar = a => {
+      const c = dig(a.cuitCuil);
+      let r = c ? porCuit.get(c) : null;
+      if (!r && c && c.length <= 9) r = [...porCuit].find(([k]) => k.length === 11 && k.slice(2, 10).replace(/^0+/, '') === c.replace(/^0+/, ''));
+      if (Array.isArray(r)) r = r[1];
+      return r || porNombre.get(clave(a)) || null;
+    };
+    const apods = json.apoderados || [];
+    // 1. Letra de la página → letra del sistema, según las personas que están en los dos.
+    const cuenta = new Map();
+    const pares = apods.map(a => ({ a, r: buscar(a) }));
+    pares.forEach(({ a, r }) => { if (!r) return;
+      (a.grupos || []).forEach(g => (r.grupos || []).forEach(h => { const k = grupoNormal(g); const m = cuenta.get(k) || new Map(); m.set(h, (m.get(h) || 0) + 1); cuenta.set(k, m); })); });
+    const mapa = {};
+    cuenta.forEach((m, g) => {
+      const orden = [...m].sort((x, y) => y[1] - x[1]);
+      mapa[g] = orden[0][0];
+      if (orden.length > 1) res.notas.push(`El grupo ${g} de la página reúne a firmantes que en el sistema están en grupos distintos (${orden.map(x => x[0]).join(', ')}): se toma ${orden[0][0]}.`);
+    });
+    const alinea = gs => [...new Set((gs || []).map(g => mapa[grupoNormal(g)] || grupoNormal(g)))].sort();
+    // 2. Apoderados: el grupo del sistema. Los que el sistema no tiene siguen en el grupo equivalente.
+    let sinSistema = 0;
+    pares.forEach(({ a, r }) => { if (r) a.grupos = [...(r.grupos || [])]; else { a.grupos = alinea(a.grupos); sinSistema++; } });
+    if (sinSistema) res.notas.push(`${sinSistema} apoderado${sinSistema > 1 ? 's' : ''} de los poderes no figura${sinSistema > 1 ? 'n' : ''} en el bastanteo del sistema (quedan con el grupo equivalente).`);
+    // 3. Reglas: grupos renombrados y las iguales se juntan.
+    const participantes = grupos => apods.filter(x => (x.grupos || []).some(g => grupos.includes(grupoNormal(g)))).map(x => formatoCuit(dig(x.cuitCuil))).sort();
+    const clv = r => `${firmaDeRegla(r)}|${r._vto || ''}`;
+    const porClave = new Map(), lista = [];
+    (json.reglasFirma || []).forEach(r => {
+      if (r.tipo !== 'Individual') r.grupos = alinea(r.grupos);
+      const k = clv(r), ya = porClave.get(k);
+      if (ya) { ya.circuitos = [...new Set(ya.circuitos.concat(r.circuitos))].sort(); ya._participantes = unirParticipantes(ya, r); return; }
+      porClave.set(k, r); lista.push(r);
+    });
+    let agregadas = 0, ampliadas = 0;
+    ref.reglasFirma.forEach(q => {
+      const g = [...(q.grupos || [])].sort();
+      const base = { tipo: q.tipo, quorum: q.quorum, moneda: q.moneda || null, monto: q.monto == null ? null : q.monto, grupos: g };
+      const k = `${firmaDeRegla(base)}|`, ya = porClave.get(k);
+      if (ya) {
+        const faltan = (q.circuitos || []).filter(c => !ya.circuitos.includes(c));
+        if (faltan.length) { ya.circuitos = [...new Set(ya.circuitos.concat(faltan))].sort(); ampliadas++; }
+        return;
+      }
+      const nueva = ocultarEnRegla(Object.assign({ referencia: '' }, base, { descripcion: q.descripcion || `${q.tipo} ${g.join('+')} quorum ${q.quorum} (bastanteo del sistema)`,
+        circuitos: [...(q.circuitos || [])].sort(), firmantes: [...(q.firmantes || [])], fechaVencimiento: null }), { _vto: '', _participantes: q.tipo === 'Individual' ? [...(q.firmantes || [])] : participantes(g), _gemelaDe: null });
+      porClave.set(k, nueva); lista.push(nueva); agregadas++;
+    });
+    const orden = ['ConjuntaIndistinta', 'Conjunta', 'Individual'];
+    lista.sort((a, b) => orden.indexOf(a.tipo) - orden.indexOf(b.tipo));
+    lista.forEach((r, i) => { r.referencia = `regla-${i + 1}`; });
+    json.reglasFirma = lista;
+    if (agregadas) res.notas.push(`${agregadas} regla${agregadas > 1 ? 's' : ''} del sistema que los poderes no generan: se agregaron.`);
+    if (ampliadas) res.notas.push(`${ampliadas} regla${ampliadas > 1 ? 's' : ''} con facultades del sistema que los poderes no tienen: se sumaron.`);
+    if (json.avisos) res.notas.forEach(n => json.avisos.push(`Alineado con el sistema de VALO: ${n}`));
+    res.aplicado = true; res.mapa = mapa;
+    return res;
+  }
+
   function aplicarAjustes(json, ajustes) {
     const aplicados = [], rechazados = [];
     const rechazo = (a, motivo) => rechazados.push({ ajuste: a, motivo });
@@ -6786,7 +6857,7 @@ try {
     leerTxtMeli, bancoMeliDeTxt, bancosParaMeli,
     sqlExtraccionCartera, bookmarkletCartera, scriptPowerShellCartera, comandoTareaCartera, IMPORTES_CARTERA,
     NO_COBIS, ultimoDiaHabil, fechasNoCobis, FCIC_MELI_INICIAL, FERIADOS_AR, diaHabilAnterior, fechasFcicMeli, leerReporteCupones, armarNoCobisFcic, lineaNoCobis, txtNoCobis, loteApiNoCobis, scriptPowerShellNoCobis, scriptPowerShellProbarNoCobis, cmdVerificarNoCobis, scriptPowerShellAgenteNoCobis, cmdEnvioNoCobis,
-    leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
+    alinearConSistema, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
     leerCsv, encabezadosEjemplo, leerDefinicionInterfaz, sugerirColumna, detectarHojaInterfaz,
     normalizar, provinciaPorNombre, crearBuscadorBancoPorNombre, round2, aNumero, aFechaSerial, aCodigoBanco,
     fechaDDMMYY, fechaYYYYMMDD, fechaLegible, hoyDDMMYY,
