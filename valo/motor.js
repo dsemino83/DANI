@@ -2620,7 +2620,7 @@
       if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 864e5)); return `${d.getUTCFullYear()}-${ceros(d.getUTCMonth() + 1, 2)}-${ceros(d.getUTCDate(), 2)}`; }
       return '';
     };
-    const vistos = new Set();
+    const vistos = new Set(), nombreDe = new Map();
     hojas.forEach(h => {
       const t = h.filas || [];
       t.forEach((fila, i) => {
@@ -2681,9 +2681,14 @@
               continue;
             }
             vacias = 0;
-            const clave = num || (enteVal ? 'e:' + enteVal : 'n:' + normalizar(nombre));
+            let clave = num || (enteVal ? 'e:' + enteVal : 'n:' + normalizar(nombre));
+            // Mismo CUIT con el nombre de otra persona (el Excel repite el CUIT de otro firmante): son dos firmantes.
+            if (num && vistos.has(clave)) {
+              const previo = nombreDe.get(clave), a = palabrasNombre(nombre), b = palabrasNombre(previo);
+              if (previo && a.length >= 2 && b.length >= 2 && a.filter(w => b.includes(w)).length < 2 && !nombresParecidos(nombre, previo)) clave = num + '|' + normalizar(nombre);
+            }
             if (vistos.has(clave)) continue;
-            vistos.add(clave);
+            vistos.add(clave); nombreDe.set(clave, nombre);
             // El monto puede venir corrido una columna, pero nunca de una columna de fechas ("monto desde" con 14/04/2082 daba un "límite" de
             // 66.580, el número de serie de la fecha) ni de una fecha. Si la celda del monto dice algo ("ILIMITADO"), manda lo que dice.
             const celdaMonto = iHasta > -1 ? fila[iHasta] : null;
@@ -3174,13 +3179,16 @@
       if (p.grupoPoder && p.grupoPoder !== (primera.get(id) || {}).grupo) { (descartados[id] = descartados[id] || new Set()).add(p.grupoPoder); personas.delete(k); }
     });
     const grupos = new Map();
+    // Con letras en la planilla del cliente, las letras de los poderes se renombran con las de la planilla: ahí los grupos sin letra
+    // siguen armándose por facultades (con letra libre) y no se juntan en A.
+    const conLetrasPlanilla = !!(cliente && (cliente.firmantes || []).some(f => f.uso && f.uso.grupo));
     personas.forEach(p => {
       // Sin letra en el poder (ni descripción de grupo): como en el sistema de VALO, todos van al grupo A, aunque sean de poderes
       // distintos y con facultades distintas (en los 74 bastanteos del sistema, 11 de 14 empresas con varios poderes sin letra los juntan en A;
       // los que quedan separados salen de la planilla del cliente).
       const k = p.grupoPoder ? 'G|' + p.grupoPoder + '|' + (p.tipo || '') : p.grupoDesc ? 'D|' + p.grupoDesc + '|' + (p.tipo || '')
-        : 'G|A|' + (p.tipo || '');
-      if (!grupos.has(k)) grupos.set(k, { nombre: p.grupoPoder || (p.grupoDesc ? '' : 'A'), tipo: p.tipo, individual: p.individual, conjunta: p.conjunta,
+        : conLetrasPlanilla ? (p.tipo || '') + '|' + BASTANTEO_CLAVES.map(c => (p.facultades[c] ? 1 : 0)).join('') : 'G|A|' + (p.tipo || '');
+      if (!grupos.has(k)) grupos.set(k, { nombre: p.grupoPoder || (p.grupoDesc || conLetrasPlanilla ? '' : 'A'), tipo: p.tipo, individual: p.individual, conjunta: p.conjunta,
         facultades: Object.assign({}, p.facultades), personas: [], limitaciones: new Set(), escrituras: new Set(), combinaciones: new Set() });
       const g = grupos.get(k);
       // Grupo indicado por el poder: valen las facultades que tenga cualquiera de sus integrantes.
