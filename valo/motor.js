@@ -3271,7 +3271,13 @@
   // Circuitos = códigos del catálogo de cada facultad.
   const CIRCUITO_DE_CLAVE = Object.fromEntries(BASTANTEO_CATALOGO.map(c => [c[2], c[0]]));
   // Circuitos que el sistema de destino tiene con dos códigos (van los dos juntos).
-  const CIRCUITOS_GEMELOS = { TRF_ENTRE_CTAS_EMP: ['TRF_ENTRE_CUENTAS_EM'] };
+  // FIRMAR_CHEQUES (firma de cheques) es el gemelo de ECHEQ_FIRMAR: la misma facultad con dos códigos.
+  const CIRCUITOS_GEMELOS = { TRF_ENTRE_CTAS_EMP: ['TRF_ENTRE_CUENTAS_EM'], ECHEQ_FIRMAR: ['FIRMAR_CHEQUES'] };
+  // Facultades que se dan junto con otra (circuitos distintos): en el bastanteo cargado en el sistema (74 empresas) la pre y la
+  // posfinanciación de exportaciones van siempre juntas (66 de 66 reglas), y abrir / cerrar cuenta corriente va con abrir / cerrar
+  // caja de ahorro ("abrir todo tipo de cuentas"; 115 de 122 y 114 de 119 reglas).
+  const CIRCUITOS_ACOMPANANTES = { COMEX_PREFIN_EXPORT: ['COMEX_POSTFIN_EXPORT'], COMEX_POSTFIN_EXPORT: ['COMEX_PREFIN_EXPORT'], CC_ABRIR: ['CA_ABRIR'], CC_CERRAR: ['CA_CERRAR'] };
+  const circuitosConGemelos = c => [c].concat(CIRCUITOS_GEMELOS[c] || [], CIRCUITOS_ACOMPANANTES[c] || []).flatMap(x => [x].concat(CIRCUITOS_GEMELOS[x] || []));
   const PARTICULAS_APELLIDO = /^(DE|DEL|LA|LAS|LOS|DI|DA|VAN|VON|MC|MAC|SAN|SANTA)$/;
   // Nombres de pila frecuentes: en "CARLOS MODESTO AGUIAR MARTINEZ" los primeros que son nombres van a nombre y el resto
   // (aunque sean dos palabras) a apellido.
@@ -3683,7 +3689,7 @@
     const reasignado = new Map(), subgruposDe = {};
     {
       const circuitosDe = e => [...new Set(Object.entries(e.facultades || {}).filter(([k, v]) => v && CIRCUITO_DE_CLAVE[k])
-        .flatMap(([k]) => [CIRCUITO_DE_CLAVE[k]].concat(CIRCUITOS_GEMELOS[CIRCUITO_DE_CLAVE[k]] || [])))].sort();
+        .flatMap(([k]) => circuitosConGemelos(CIRCUITO_DE_CLAVE[k])))].sort();
       const letraDe = id => { const f = planillaDe.get(id), a = apoderadosU.find(x => x.numero_de_identificacion === id);
         return (fuente === 'planilla' && f && f.uso && f.uso.grupo) || (a && ren(String(a.grupo).split(',')[0].trim())) || ''; };
       const porPersona = new Map();
@@ -3727,7 +3733,7 @@
     });
     usosAProcesar.forEach(e => {
       const circuitos = [...new Set(Object.entries(e.facultades || {}).filter(([k, v]) => v && CIRCUITO_DE_CLAVE[k])
-        .flatMap(([k]) => [CIRCUITO_DE_CLAVE[k]].concat(CIRCUITOS_GEMELOS[CIRCUITO_DE_CLAVE[k]] || [])))].sort();
+        .flatMap(([k]) => circuitosConGemelos(CIRCUITO_DE_CLAVE[k])))].sort();
       const mt = e._monto || montoDeTexto(`${e.estructura_de_firma || ''} ${e.limitaciones || ''}`);
       const delTexto = mt.monto ? { monto: mt.monto, moneda: mt.moneda } : {};
       // PARTICIPACIÓN: los firmantes a los que el uso de firma les da la regla (CUIT/CUIL como en apoderados).
