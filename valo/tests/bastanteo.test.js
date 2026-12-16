@@ -1201,3 +1201,62 @@ test('el plazo al final de la cláusula ("con plazo…", "y con cualquier plazo"
   [' con plazo igual o inferior a 36 meses', ' y con cualquier plazo', '; con plazo de 60 días'].forEach(x =>
     assert.deepEqual(M.gruposDelUso({ descripcion: g + x, tipo: 'CONJUNTA' }).combinaciones, ['I+II', 'II+II', 'II+III', 'II+IV'], x));
 });
+
+test('grilla de operaciones del resumen: se lee por bloque de firmantes (X, NO, PUEDEN INDIVIDUALMENTE, SOLO A +A)', () => {
+  const filas = [
+    ['CLIENTE', 'EMPRESA SA'], ['CUIT', '30567998130'],
+    ['FIRMANTES'], ['Ente', 'Rol', 'Cuit', 'apellido y nombre firmante', 'observación'],
+    ['1', 'F', '20206355442', 'PEREZ JUAN', 'A CONJUNTA A+A; A+B'],
+    ['2', 'F', '20180858777', 'GOMEZ ANA', 'B CONJUNTA A+B'],
+    [],
+    ['CUENTAS', null, 'PRESTAMOS', null, 'CAMBIOS', null, 'Otros'],
+    ['Apertura de Cuenta', 'x', 'Tomar Prestamos Pesos', 'X', 'Efectuar Op Cambio', 'SOLO A +A '],
+    ['Transferencias ', 'NO', 'COMPRA DE MONEDA EXTRANJERA', 'PUEDEN INDIVIDUALMENTE', 'Apertura Caja de Seguridad', 'VER PODER'],
+    ['PROTOCOLIZACION:'],
+  ];
+  const g = M.grillaDelResumen([{ hoja: 'R', filas }]);
+  assert.equal(g.length, 1);
+  assert.deepEqual(g[0].ids, ['20206355442', '20180858777']);
+  const por = Object.fromEntries(g[0].items.map(i => [i.operacion, i]));
+  assert.equal(por['apertura de cuenta'].valor, 'x');
+  assert.deepEqual(por['apertura de cuenta'].circuitos, ['CA_ABRIR', 'CC_ABRIR']);
+  assert.equal(por['tomar prestamos pesos'].valor, 'x');
+  assert.equal(por['efectuar op cambio'].valor, 'combo');
+  assert.deepEqual(por['efectuar op cambio'].combo, ['A', 'A']);
+  assert.equal(por['transferencias'].valor, 'no');
+  assert.equal(por['compra de moneda extranjera'].valor, 'individual');
+  assert.ok(!por['apertura caja de seguridad'], '"VER PODER" no es una marca');
+});
+
+test('grilla de operaciones: agrega las X a las reglas generales de esos firmantes, nunca saca, y respeta el uso de firma', () => {
+  const op = (operacion, valor, circuitos, extra) => Object.assign({ operacion, valor, circuitos }, extra || {});
+  const cliente = {
+    firmantes: [{ cuit: '20206355442', uso: { tipos: ['CONJUNTA'] } }, { cuit: '20180858777', uso: { tipos: ['INDIVIDUAL'] } }],
+    facultades: { bloques: [] },
+    grilla: [{ ids: ['20206355442', '20180858777'], items: [
+      op('apertura de cuenta', 'x', ['CA_ABRIR', 'CC_ABRIR']), op('tomar prestamos pesos', 'x', ['CG_CREDITO_PESOS']),
+      op('librar cheques', 'x', ['ECHEQ_FIRMAR']), op('transferencias', 'no', ['TRF_A_TERCEROS']),
+      op('compra de moneda extranjera', 'individual', ['COMEX_CAMBIO_MONEDA']),
+      op('apertura caja de seguridad', 'combo', ['CSEG_ABRIR'], { combo: ['A', 'A'] }),
+    ] }],
+  };
+  const regla = (tipo, quorum, grupos, circuitos, part) => ({ tipo, quorum, grupos, circuitos, descripcion: grupos.join('+'), _participantes: part });
+  const aa = regla('ConjuntaIndistinta', 2, ['A'], ['CA_ABRIR', 'CC_ABRIR', 'ECHEQ_FIRMAR', 'VN_CAUCIONAR'], ['20-20635544-2']);
+  const soloA = regla('ConjuntaIndistinta', 1, ['A'], ['CA_ABRIR', 'CC_ABRIR', 'ECHEQ_FIRMAR'], ['20-20635544-2']);
+  const soloB = regla('ConjuntaIndistinta', 1, ['B'], ['CA_ABRIR', 'CC_ABRIR', 'ECHEQ_FIRMAR'], ['20-18085877-7']);
+  const puntual = regla('ConjuntaIndistinta', 2, ['B'], ['TRF_A_TERCEROS'], ['20-18085877-7']);
+  const notas = M.completarConGrilla([aa, soloA, soloB, puntual], cliente);
+  // A+A: las X que faltan y la caja de seguridad ("SOLO A +A"); no la compra de moneda (individual) ni nada que diga NO.
+  assert.deepEqual(aa.circuitos, ['CA_ABRIR', 'CC_ABRIR', 'CG_CREDITO_PESOS', 'CSEG_ABRIR', 'ECHEQ_FIRMAR', 'VN_CAUCIONAR']);
+  // A firma solo, pero en el resumen su uso es conjunto: en su regla de una firma no van las X, sí lo que "pueden individualmente".
+  assert.deepEqual(soloA.circuitos, ['CA_ABRIR', 'CC_ABRIR', 'COMEX_CAMBIO_MONEDA', 'ECHEQ_FIRMAR']);
+  // B tiene uso individual: van las X y lo individual.
+  assert.deepEqual(soloB.circuitos, ['CA_ABRIR', 'CC_ABRIR', 'CG_CREDITO_PESOS', 'COMEX_CAMBIO_MONEDA', 'ECHEQ_FIRMAR']);
+  // Una regla que el poder dio para algo puntual (menos de la mitad de las X) no se completa con las X.
+  assert.deepEqual(puntual.circuitos, ['TRF_A_TERCEROS']);
+  assert.equal(notas.length, 3);
+  // Un firmante que no está en la grilla deja la regla como está.
+  const otro = regla('ConjuntaIndistinta', 2, ['A'], ['CA_ABRIR'], ['20-20635544-2', '20-11111111-2']);
+  assert.deepEqual(M.completarConGrilla([otro], cliente), []);
+  assert.deepEqual(otro.circuitos, ['CA_ABRIR']);
+});

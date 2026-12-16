@@ -2746,7 +2746,114 @@
       });
     });
     r.facultades = bloquesDelResumen(hojas);
+    r.grilla = grillaDelResumen(hojas);
     return r;
+  }
+
+  // ------------------------------------------------------------ GRILLA DE OPERACIONES DEL RESUMEN
+  // Debajo de cada tabla de firmantes el resumen estándar trae una grilla "CUENTAS | PRESTAMOS | CAMBIOS | Otros" con un valor al
+  // lado de cada operación: "X", "NO", "PUEDEN INDIVIDUALMENTE", "SOLO A +A", "VER PODER" o vacío. En el bastanteo cargado en el
+  // sistema las operaciones marcadas con X van en las reglas de esos firmantes aunque el poder no las nombre (Turbodisel,
+  // Glycinemax, Droguería del Sud): la grilla es la declaración del cliente. Acá solo se leen; completarConGrilla las agrega.
+  const GRILLA_OPERACIONES = [
+    ['apertura de cuenta', ['abrir_cuentas_corrientes', 'abrir_caja_de_ahorro']], ['cierre de cuenta', ['cerrar_cuentas_corrientes', 'cerrar_caja_de_ahorro']],
+    ['transferencias', ['transferencias_entre_cuentas_de_la_empresa', 'transferencias_a_cuentas_de_terceros']],
+    ['endoso cheques', ['endosar_cheques', 'endosar_para_deposito']], ['retirar cheque rechazado', ['retirar_cheques_rechazados']],
+    ['cobrar y percibir', ['cobrar_cheques', 'percibir_importes_de_creditos']], ['librar cheques', ['firmar_cheques']],
+    ['girar en descubierto', ['girar_descubierto_dentro_limites']],
+    ['tomar prestamos pesos', ['tomar_credito_en_pesos']], ['tomar prestamos me', ['tomar_credito_en_moneda_extranjera']],
+    ['efectuar op de exterior', ['operaciones_cambio_moneda', 'solicitar_apertura_carta_credito_importacion', 'solicitar_prefinanciacion_de_exportaciones']],
+    ['efectuar op cambio', ['operaciones_cambio_moneda']], ['compra de moneda extranjera', ['operaciones_cambio_moneda']],
+    ['constituir pf', ['constituir_plazo_fijo', 'cobrar_plazo_fijo']],
+    ['apertura caja de seguridad', ['abrir_caja_de_seguridad', 'acceder_caja_de_seguridad']], ['cierre de caja de seguridad', ['cerrar_caja_de_seguridad']],
+    ['firma digital', ['firma_digital']], ['celebrar contratos fideico', ['celebrar_contratos_fideicomiso']],
+    ['contratos de cesion de credito', ['ceder_credito_en_garantia']],
+  ];
+  // Devuelve [{ ids: ['20206355442', …] (CUIT o DNI de los firmantes de la tabla de arriba), items: [{ operacion, valor, circuitos, combo }] }].
+  // valor: 'x' (la pueden hacer), 'individual' ("PUEDEN INDIVIDUALMENTE"), 'combo' ("SOLO A +A": combo ['A','A']) o 'no'.
+  function grillaDelResumen(hojas) {
+    const bloques = [];
+    (hojas || []).forEach(h => {
+      let ids = [], grilla = null;
+      const cerrar = () => { if (grilla && grilla.items.length) bloques.push(grilla); grilla = null; ids = []; };
+      (h.filas || []).forEach(fila => {
+        const f = (fila || []).map(c => (c == null ? '' : c));
+        const n = f.map(c => normalizar(c));
+        if (n.includes('cuentas') && n.includes('prestamos')) { if (grilla) cerrar(); grilla = { ids: [...new Set(ids)], items: [] }; return; }
+        if (grilla && n.some(c => /^protocolizacion\b|^firmantes$/.test(c) || c === 'denominacion')) cerrar();
+        if (!grilla) {
+          // El CUIT del cliente (fila "CUIT | 30…") no es de un firmante.
+          if (n.some(c => /^(cliente|cuit|cdi)$/.test(c))) return;
+          f.forEach(c => { const d = String(c).replace(/\D/g, ''); if ((d.length === 11 && /^[23]/.test(d)) || (/^\d{7,8}$/.test(String(c).replace(/[\s.]/g, '')))) ids.push(d); });
+          return;
+        }
+        n.forEach((c, k) => {
+          const op = GRILLA_OPERACIONES.find(([et]) => c === et || c.startsWith(et + ' ') || (et.length > 12 && c.startsWith(et)));
+          if (!op || grilla.items.some(x => x.operacion === op[0])) return;
+          const v = n[k + 1] || '';
+          if (GRILLA_OPERACIONES.some(([et]) => v.startsWith(et))) return;
+          const combo = v.match(/^solo ([a-z]) ([a-z])$/);
+          const valor = v === 'x' ? 'x' : v === 'no' ? 'no' : /\bindividual/.test(v) ? 'individual' : combo ? 'combo' : '';
+          if (!valor) return;
+          const circuitos = [...new Set(op[1].flatMap(k2 => (CIRCUITO_DE_CLAVE[k2] ? circuitosConGemelos(CIRCUITO_DE_CLAVE[k2]) : [])))].sort();
+          grilla.items.push(Object.assign({ operacion: op[0], valor, circuitos }, combo ? { combo: [combo[1].toUpperCase(), combo[2].toUpperCase()].sort() } : {}));
+        });
+      });
+      cerrar();
+    });
+    return bloques;
+  }
+  // Agrega a cada regla las operaciones que la grilla del resumen les marca a TODOS sus firmantes y que la regla no tiene. Nunca
+  // saca nada. "X" es "con su uso de firma": va en las reglas de dos o más firmas y en las de una sola firma solo si el uso de
+  // todos sus firmantes en el resumen es individual ("A CONJUNTA A+A; A+B" no firma solo); "PUEDEN INDIVIDUALMENTE" va solo en
+  // las reglas de una firma; "SOLO A +A", solo en la regla de esa combinación. Un firmante que no está en ninguna tabla de la
+  // grilla deja la regla como está. Las reglas que una nota por facultad del resumen ya ajustó (delResumen) y las facultades que
+  // esas notas reglamentan ("PRÉSTAMOS: B+B…") no se tocan: manda la nota.
+  function completarConGrilla(lista, cliente, delResumen) {
+    const bloques = (cliente && cliente.grilla) || [];
+    if (!bloques.length) return [];
+    const dig = x => String(x == null ? '' : x).replace(/\D/g, '');
+    const reclamados = new Set(((cliente.facultades && cliente.facultades.bloques) || []).flatMap(b => b.circuitos));
+    const firmante = cuit => {
+      const d = dig(cuit);
+      return (cliente.firmantes || []).find(f => (f.cuit && dig(f.cuit) === d) || (!f.cuit && f.dni && d.length === 11 && d.slice(2, 10) === String(f.dni).padStart(8, '0')));
+    };
+    const firmaSolo = cuit => { const f = firmante(cuit); return !!(f && f.uso && (f.uso.tipos || []).includes('INDIVIDUAL')); };
+    const deFirmante = cuit => {
+      const d = dig(cuit);
+      const bs = bloques.filter(b => b.ids.some(x => x === d || (x.length <= 8 && d.length === 11 && d.slice(2, 10) === x.padStart(8, '0'))));
+      // Un solo bloque sin CUIT/DNI legibles: es de todos los firmantes.
+      return bs.length || bloques.length > 1 || bloques[0].ids.length ? bs : bloques;
+    };
+    const notas = [];
+    lista.forEach(r => {
+      if (!Array.isArray(r.circuitos) || !r.circuitos.length) return;
+      const part = r._participantes || [];
+      if (!part.length || (delResumen && delResumen.has(r))) return;
+      const grupos = r.grupos || [];
+      const unaFirma = r.tipo === 'Individual' || (r.quorum === 1 && (r.tipo === 'ConjuntaIndistinta' || grupos.length === 1));
+      const combo = grupos.length === 1 && r.quorum === 2 ? [grupos[0], grupos[0]] : r.tipo === 'Conjunta' && r.quorum === 1 && grupos.length === 2 ? grupos.slice().sort() : null;
+      const conSuUso = !unaFirma || part.every(firmaSolo);
+      const vale = it => (it.valor === 'x' && conSuUso) || (it.valor === 'individual' && unaFirma) || (it.valor === 'combo' && combo && it.combo.join('+') === combo.join('+'));
+      // Operaciones que valen para todos los firmantes de la regla (por operación: la misma X en la tabla de cada uno).
+      let comun = null;
+      for (const p of part) {
+        const m = new Map(deFirmante(p).flatMap(b => b.items.filter(vale).map(it => [it.operacion, it])));
+        comun = comun ? new Map([...comun].filter(([op]) => m.has(op))) : m;
+        if (!comun.size) return;
+      }
+      const tiene = new Set(r.circuitos);
+      // Las X completan una regla general, no una que el poder dio para algo puntual: la regla ya tiene que traer al menos la
+      // mitad de las operaciones marcadas con X (Ledesma D+D y B+D, solo transferencias y banca electrónica, quedan como están).
+      const equis = [...comun.values()].filter(it => it.valor === 'x');
+      const general = equis.filter(it => it.circuitos.some(c => tiene.has(c))).length * 2 >= equis.length;
+      const nuevos = [...new Set([...comun.values()].filter(it => it.valor !== 'x' || general).flatMap(it => it.circuitos))]
+        .filter(c => !tiene.has(c) && !reclamados.has(c)).sort();
+      if (!nuevos.length) return;
+      r.circuitos = [...new Set(r.circuitos.concat(nuevos))].sort();
+      notas.push(`${r.descripcion}: se agregan ${nuevos.join(', ')} (marcadas en la grilla de operaciones del resumen; el poder no las nombra para esta firma).`);
+    });
+    return notas;
   }
 
   // ------------------------------------------------------------ CONTROL POR FACULTAD
@@ -2825,7 +2932,7 @@
   }
   // El resumen da los límites por facultad: una regla con monto que coincide con una cláusula del resumen (firma y límite) ejerce solo
   // las facultades de ese bloque. Las reglas que el resumen no nombra quedan como están (el control por facultad las marca).
-  function restringirPorFacultadesDelResumen(lista, cliente, apoderados, tc) {
+  function restringirPorFacultadesDelResumen(lista, cliente, apoderados, tc, delResumen) {
     const info = cliente && cliente.facultades;
     if (!info || !info.bloques.length) return [];
     const cotiz = info.cotizacion || tc || null;
@@ -2842,6 +2949,7 @@
         (b.circuitos.length ? b.circuitos : r.circuitos.filter(c => !reclamados.has(c))).forEach(c => permitidos.add(c));
       }));
       if (!coincide) return;
+      if (delResumen) delResumen.add(r);
       const antes = r.circuitos.length;
       r.circuitos = r.circuitos.filter(c => permitidos.has(c));
       if (r.circuitos.length < antes) notas.push(`${r.descripcion}: solo las facultades del resumen con ese límite (${r.circuitos.length} de ${antes} circuitos).`);
@@ -4110,8 +4218,10 @@
       return c.ok;
     });
     const opt = optimizarReglas(cumplibles, apoderados);
-    restringirPorFacultadesDelResumen(opt.lista, cliente, apoderados, opciones.tc && opciones.tc.tc).forEach(n => avisos.push(n));
+    const delResumen = new Set();
+    restringirPorFacultadesDelResumen(opt.lista, cliente, apoderados, opciones.tc && opciones.tc.tc, delResumen).forEach(n => avisos.push(n));
     opt.lista = opt.lista.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
+    completarConGrilla(opt.lista, cliente, delResumen).forEach(n => avisos.push(n));
     quitarDominadas(opt.lista).forEach(n => avisos.push(n));
     opt.lista = opt.lista.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
     // Tope en las dos monedas: cada regla con monto va también en la otra moneda al tipo de cambio Com. A 3500
@@ -7036,7 +7146,7 @@ try {
     leerTxtMeli, bancoMeliDeTxt, bancosParaMeli,
     sqlExtraccionCartera, bookmarkletCartera, scriptPowerShellCartera, comandoTareaCartera, IMPORTES_CARTERA,
     NO_COBIS, ultimoDiaHabil, fechasNoCobis, FCIC_MELI_INICIAL, FERIADOS_AR, diaHabilAnterior, fechasFcicMeli, leerReporteCupones, armarNoCobisFcic, lineaNoCobis, txtNoCobis, loteApiNoCobis, scriptPowerShellNoCobis, scriptPowerShellProbarNoCobis, cmdVerificarNoCobis, scriptPowerShellAgenteNoCobis, cmdEnvioNoCobis,
-    dniDeCuit, bloquesDelResumen, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, montoDeUso, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
+    dniDeCuit, bloquesDelResumen, grillaDelResumen, completarConGrilla, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, montoDeUso, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
     leerCsv, encabezadosEjemplo, leerDefinicionInterfaz, sugerirColumna, detectarHojaInterfaz,
     normalizar, provinciaPorNombre, crearBuscadorBancoPorNombre, round2, aNumero, aFechaSerial, aCodigoBanco,
     fechaDDMMYY, fechaYYYYMMDD, fechaLegible, hoyDDMMYY,
