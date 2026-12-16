@@ -3382,7 +3382,9 @@
     const conLetras = bast.cliente && bast.cliente.firmantes.some(f => f.uso && f.uso.grupo);
     const todos = $('bastTodosApod').checked;
     sincronizarPlanilla();
-    const json = M.jsonBastanteoV1(jsonUnico(todos), bast.cliente, { jsons: bast.poderes.map((p, i) => jsonDe(i, todos)), tc: bastTcActual(), fuente: conLetras ? $('bastFuenteGrupos').value : 'complif' });
+    const json = M.jsonBastanteoV1(jsonUnico(todos), bast.cliente, { jsons: bast.poderes.map((p, i) => jsonDe(i, todos)), tc: bastTcActual(), fuente: conLetras ? $('bastFuenteGrupos').value : 'complif',
+      // Con el JSON del sistema cargado: las facultades del poder son el mínimo y se agregan las que la misma regla del sistema tiene de más.
+      referencia: bastAnRef && $('bastCompletarRef').checked ? bastAnRef.json : null });
     const r = M.aplicarAjustes(json, ajustesGuardados());
     bast.ajustesResultado = r;
     if (r.aplicados.length) {
@@ -3920,10 +3922,12 @@
   ['bastTc', 'bastTcFecha'].forEach(id => $(id).addEventListener('change', refrescarV1));
   function actualizarSoloSistema(e) {
     $('bastSoloSistemaCaja').classList.toggle('oculto', !bastAnRef);
-    if (bastAnRef && !(e && e.type === 'change')) $('bastSoloSistema').checked = true;
+    $('bastCompletarRefCaja').classList.toggle('oculto', !bastAnRef);
+    if (bastAnRef && !(e && e.type === 'change')) { $('bastSoloSistema').checked = true; $('bastCompletarRef').checked = true; }
     if (bast.poderes.length) { renderV1Avisos(); if (!$('bastUnicoJson').classList.contains('oculto')) $('bastUnicoJson').textContent = JSON.stringify(jsonV1(), null, 2); }
   }
   $('bastSoloSistema').addEventListener('change', actualizarSoloSistema);
+  $('bastCompletarRef').addEventListener('change', actualizarSoloSistema);
   $('bastTodosApod').addEventListener('change', () => { buscarCuilesFaltantes(); renderV1Avisos(); if (!$('bastUnicoJson').classList.contains('oculto')) $('bastUnicoJson').textContent = JSON.stringify(jsonV1(), null, 2); });
   $('bastFuenteGrupos').addEventListener('change', () => { renderV1Avisos(); if (!$('bastUnicoJson').classList.contains('oculto')) $('bastUnicoJson').textContent = JSON.stringify(jsonV1(), null, 2); });
   $('btnBastUnico').addEventListener('click', () => {
@@ -3984,7 +3988,7 @@
     $('bastXlsNombre').textContent = 'Arrastrá el Excel o hacé clic';
     $('bastUnicoJson').classList.add('oculto');
     $('bastCorreccion').classList.add('oculto');
-    bastAnRef = null; $('bastSoloSistemaCaja').classList.add('oculto'); bastChat = null; bastChats.clear(); cuilBuscado.clear();
+    bastAnRef = null; $('bastSoloSistemaCaja').classList.add('oculto'); $('bastCompletarRefCaja').classList.add('oculto'); bastChat = null; bastChats.clear(); cuilBuscado.clear();
     renderBastanteo();
     toast('Bastanteo limpio: cargá los archivos del próximo cliente');
   });

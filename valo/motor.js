@@ -2856,6 +2856,51 @@
     return notas;
   }
 
+  // ------------------------------------------------------------ COMPLETAR CON EL JSON DEL SISTEMA
+  // Las facultades del bastanteo de Complif son el mínimo de cada regla; el JSON cargado en el sistema (referencia) puede traer
+  // en la misma regla facultades que el poder no nombra (cargadas por el operador) o tener de menos. Se agregan a cada regla las
+  // que la regla equivalente del sistema tiene y la nuestra no; nunca se saca nada. Regla equivalente: la misma firma (una firma
+  // / conjunta de cada grupo / N firmas del grupo), el mismo quórum, las mismas personas (por DNI, sin importar la letra del
+  // grupo) y el mismo tope (o los dos sin tope). Devuelve los avisos; las reglas del sistema sin equivalente se informan.
+  function completarConReferencia(reglas, apoderados, referencia) {
+    if (!referencia || !Array.isArray(referencia.reglasFirma)) return [];
+    const dni = x => { const d = String(x == null ? '' : x).replace(/\D/g, ''); return d.length === 11 ? d.slice(2, 10).replace(/^0+/, '') : d.replace(/^0+/, ''); };
+    const idDe = a => dni(a.cuitCuil != null ? a.cuitCuil : a.numero_de_identificacion);
+    const personas = (r, apods) => {
+      if (r.tipo === 'Individual') return new Set((r.firmantes || []).map(dni).filter(Boolean));
+      return new Set((apods || []).filter(a => (a.grupos || []).some(g => (r.grupos || []).includes(g))).map(idDe).filter(Boolean));
+    };
+    // Conjunta de un solo grupo y ConjuntaIndistinta de un solo grupo son la misma firma.
+    const forma = r => (r.tipo === 'Individual' ? 'I' : r.tipo === 'Conjunta' && (r.grupos || []).length > 1 ? 'C' : 'CI');
+    const enRef = new Set(referencia.apoderados.map(idDe));
+    // Se comparan solo las personas que están en los dos JSON (una persona que el sistema tiene y el bastanteo no, o al revés, no
+    // impide reconocer la regla).
+    const enMio = new Set((apoderados || []).map(idDe));
+    const mismaGente = (a, b) => { const x = [...a].filter(d => enRef.has(d)), y = [...b].filter(d => enMio.has(d)); return x.length > 0 && x.length === y.length && x.every(d => b.has(d)); };
+    const mismoTope = (a, b) => (a.monto == null && b.monto == null) || (a.monto != null && b.monto != null && a.moneda === b.moneda && Math.abs(Number(a.monto) - Number(b.monto)) < 1);
+    const notas = [], usadas = new Set();
+    const ref = referencia.reglasFirma.map(r => ({ r, gente: personas(r, referencia.apoderados) }));
+    reglas.forEach(r => {
+      if (!Array.isArray(r.circuitos) || !r.circuitos.length) return;
+      const gente = personas(r, apoderados);
+      // De una sola firma: cada persona firma sola, así que la regla del sistema vale para cualquier parte de su gente (el sistema
+      // tiene un grupo A con todos y nosotros A y B separados por facultades: las dos se completan con la del A del sistema).
+      const sola = x => x.tipo === 'Individual' || (Number(x.quorum) === 1 && forma(x) === 'CI');
+      const enParte = (a, b) => { const x = [...a].filter(d => enRef.has(d)); return x.length > 0 && x.every(d => b.has(d)); };
+      const par = ref.filter(x => Number(x.r.quorum) === Number(r.quorum) && mismoTope(x.r, r) &&
+        (sola(r) && sola(x.r) ? enParte(gente, x.gente) : forma(x.r) === forma(r) && mismaGente(gente, x.gente)));
+      if (!par.length) return;
+      par.forEach(x => usadas.add(x.r));
+      const tiene = new Set(r.circuitos);
+      const nuevos = [...new Set(par.flatMap(x => x.r.circuitos || []))].filter(c => !tiene.has(c)).sort();
+      if (!nuevos.length) return;
+      r.circuitos = [...tiene, ...nuevos].sort();
+      notas.push(`${r.descripcion}: se agregan ${nuevos.join(', ')} (están en la misma regla del JSON del sistema y no en el poder).`);
+    });
+    referencia.reglasFirma.filter(r => !usadas.has(r)).forEach(r => notas.push(`La regla del sistema ${r.tipo} [${(r.grupos || []).join(', ')}] quórum ${r.quorum}${r.monto ? ` hasta ${r.moneda} ${Number(r.monto).toLocaleString('es-AR')}` : ''} no tiene una regla igual en el bastanteo: sus facultades no se agregaron (revisar a mano).`));
+    return notas;
+  }
+
   // ------------------------------------------------------------ CONTROL POR FACULTAD
   // Algunos resúmenes no dan el uso de firma por firmante sino por facultad: un bloque de notas con el título de la facultad
   // ("PRÉSTAMOS:") y debajo las firmas que la ejercen ("B+B; B+C; B+D H/ USD 30.000.000", "B INDISTINTA", "LOBIANCO INDIVIDUAL
@@ -4222,6 +4267,7 @@
     restringirPorFacultadesDelResumen(opt.lista, cliente, apoderados, opciones.tc && opciones.tc.tc, delResumen).forEach(n => avisos.push(n));
     opt.lista = opt.lista.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
     completarConGrilla(opt.lista, cliente, delResumen).forEach(n => avisos.push(n));
+    if (opciones.referencia) completarConReferencia(opt.lista, apoderados, opciones.referencia).forEach(n => avisos.push(n));
     quitarDominadas(opt.lista).forEach(n => avisos.push(n));
     opt.lista = opt.lista.filter(r => !Array.isArray(r.circuitos) || r.circuitos.length);
     // Tope en las dos monedas: cada regla con monto va también en la otra moneda al tipo de cambio Com. A 3500
@@ -7146,7 +7192,7 @@ try {
     leerTxtMeli, bancoMeliDeTxt, bancosParaMeli,
     sqlExtraccionCartera, bookmarkletCartera, scriptPowerShellCartera, comandoTareaCartera, IMPORTES_CARTERA,
     NO_COBIS, ultimoDiaHabil, fechasNoCobis, FCIC_MELI_INICIAL, FERIADOS_AR, diaHabilAnterior, fechasFcicMeli, leerReporteCupones, armarNoCobisFcic, lineaNoCobis, txtNoCobis, loteApiNoCobis, scriptPowerShellNoCobis, scriptPowerShellProbarNoCobis, cmdVerificarNoCobis, scriptPowerShellAgenteNoCobis, cmdEnvioNoCobis,
-    dniDeCuit, bloquesDelResumen, grillaDelResumen, completarConGrilla, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, montoDeUso, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
+    dniDeCuit, bloquesDelResumen, grillaDelResumen, completarConGrilla, completarConReferencia, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, montoDeUso, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
     leerCsv, encabezadosEjemplo, leerDefinicionInterfaz, sugerirColumna, detectarHojaInterfaz,
     normalizar, provinciaPorNombre, crearBuscadorBancoPorNombre, round2, aNumero, aFechaSerial, aCodigoBanco,
     fechaDDMMYY, fechaYYYYMMDD, fechaLegible, hoyDDMMYY,

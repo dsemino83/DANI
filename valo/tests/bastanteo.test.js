@@ -1260,3 +1260,24 @@ test('grilla de operaciones: agrega las X a las reglas generales de esos firmant
   assert.deepEqual(M.completarConGrilla([otro], cliente), []);
   assert.deepEqual(otro.circuitos, ['CA_ABRIR']);
 });
+
+test('completar con el JSON del sistema: agrega a la regla equivalente lo que le falta, nunca saca, y avisa las reglas sin par', () => {
+  const apod = (c, g) => ({ cuitCuil: c, grupos: [g] });
+  const mio = [apod('20-20635544-2', 'A'), apod('20-18085877-7', 'A'), apod('27-29809160-2', 'B')];
+  const sis = { apoderados: [apod('20206355442', 'A'), apod('20180858777', 'A'), apod('27298091602', 'C'), apod('20111111112', 'A')], reglasFirma: [
+    { tipo: 'ConjuntaIndistinta', quorum: 2, grupos: ['A'], circuitos: ['CA_ABRIR', 'CSEG_ABRIR'] },
+    { tipo: 'Conjunta', quorum: 1, grupos: ['A', 'C'], monto: 1000, moneda: 'USD', circuitos: ['TRF_A_TERCEROS', 'FIRMAR_CHEQUES'] },
+    { tipo: 'ConjuntaIndistinta', quorum: 1, grupos: ['A'], circuitos: ['PF_CONSTITUIR'] },
+  ] };
+  const aa = { tipo: 'ConjuntaIndistinta', quorum: 2, grupos: ['A'], descripcion: 'A+A', circuitos: ['CA_ABRIR', 'VN_CAUCIONAR'] };
+  // Mismas personas con otra letra (B en el bastanteo, C en el sistema) y mismo tope: es la misma regla.
+  const ab = { tipo: 'Conjunta', quorum: 1, grupos: ['A', 'B'], monto: 1000, moneda: 'USD', descripcion: 'A+B', circuitos: ['TRF_A_TERCEROS'] };
+  const abSinTope = { tipo: 'Conjunta', quorum: 1, grupos: ['A', 'B'], descripcion: 'A+B sin tope', circuitos: ['ECHEQ_FIRMAR'] };
+  const notas = M.completarConReferencia([aa, ab, abSinTope], mio, sis);
+  assert.deepEqual(aa.circuitos, ['CA_ABRIR', 'CSEG_ABRIR', 'VN_CAUCIONAR']);
+  assert.deepEqual(ab.circuitos, ['FIRMAR_CHEQUES', 'TRF_A_TERCEROS']);
+  assert.deepEqual(abSinTope.circuitos, ['ECHEQ_FIRMAR'], 'otro tope: no es la misma regla');
+  // La individual del sistema no tiene par (el bastanteo no tiene regla de una firma): se avisa.
+  assert.equal(notas.filter(n => /no tiene una regla igual/.test(n)).length, 1);
+  assert.deepEqual(M.completarConReferencia([aa], mio, null), []);
+});
