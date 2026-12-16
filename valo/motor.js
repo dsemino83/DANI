@@ -1548,12 +1548,13 @@
     const a = palabrasNombre(p.nombre_completo), b = palabrasNombre(f.nombre);
     return a.length < 2 || b.length < 2 || a.filter(w => b.includes(w)).length >= 2 || nombresParecidos(p.nombre_completo, f.nombre);
   };
-  // Presidente del acta que coincide con el firmante sin ambigüedad: si el acta no trae documento y el resumen tiene homónimos
-  // con documentos distintos (padre, hijo y nieto con el mismo nombre), no se sabe cuál es y no se toma.
+  // Presidente del acta que coincide con el firmante sin ambigüedad: si el resumen tiene homónimos con documentos distintos
+  // (padre, hijo y nieto con el mismo nombre), solo vale el que tiene el documento del acta; sin documento en el acta, ninguno.
   const idFirmante = f => String(f.cuit || f.dni || '').replace(/\D/g, '');
   const doc8 = x => { const c = String(x.cuit || '').replace(/\D/g, ''), d = String(x.dni || '').replace(/\D/g, ''); return d ? d.replace(/^0+/, '') : c.length === 11 ? c.slice(2, 10).replace(/^0+/, '') : ''; };
-  const presidenteSinDudas = (p, f, firmantes) => mismoFirmante(p, f) && (doc8(p) ? !doc8(f) || doc8(p) === doc8(f)
-    : !(firmantes || []).some(g => g !== f && idFirmante(g) && idFirmante(g) !== idFirmante(f) && mismoFirmante(p, g)));
+  // (Sin homónimos vale como siempre, aunque el documento del Excel esté mal: el CUIT de otro firmante.)
+  const presidenteSinDudas = (p, f, firmantes) => mismoFirmante(p, f)
+    && (!(firmantes || []).some(g => g !== f && idFirmante(g) !== idFirmante(f) && mismoFirmante(p, g)) || (!!doc8(p) && doc8(p) === doc8(f)));
   // ¿El poder le da al firmante algún uso de firma? Figurar como apoderado sin que ningún uso lo alcance (el uso es de
   // grupos que no son el suyo) no cuenta: para el control es como no tener poder.
   function conUsoEnPoder(p, f) {
