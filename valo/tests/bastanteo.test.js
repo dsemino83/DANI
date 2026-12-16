@@ -401,14 +401,38 @@ test('control: presidente del acta con poder conjunto y firma individual en el r
   const indivC = { grupo: 'C', tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: 'C INDIVIDUAL', limite: null };
   const r = prueba('Presidente', indivC);
   assert.deepEqual(r.filter(x => x.ok === false), []);
-  assert.match(r.find(x => x.punto === 'Uso de firma').poder, /INDIVIDUAL como Presidente según el acta/);
+  assert.equal(r.find(x => x.punto === 'Uso de firma').ok, true);
+  assert.match(r.find(x => x.punto === 'Poder').poder, /Presidente según el Acta/);
   // Mismo grupo que el poder: la individual igual la da el acta.
   const r2 = prueba('Presidente', { grupo: 'A', tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: 'A INDIVIDUAL', limite: null });
   assert.equal(r2.find(x => x.punto === 'Uso de firma').ok, true);
   // Mandato vencido: a revisar.
-  assert.equal(prueba('Presidente', indivC, '2026-05-31').find(x => x.punto === 'Uso de firma').ok, null);
+  assert.equal(prueba('Presidente', indivC, '2026-05-31').find(x => x.punto === 'Poder').ok, null);
   // Un director que no es presidente sigue dando diferencia.
   assert.equal(prueba('Director Titular', indivC).find(x => x.punto === 'Uso de firma').ok, false);
+});
+
+// Pedido: en el bastanteo, el presidente del acta que también está en un poder conjunto suma su firma individual con todas las
+// facultades. Si la planilla lo pone en la letra de otros apoderados (A), va en la D: la individual no puede valer para todo el grupo A.
+test('bastanteo: presidente del acta con poder conjunto suma la regla individual (en su grupo, o en la D si comparte letra)', () => {
+  const p = poder([persona(1, 'A'), persona(2, 'A'), persona(3, 'A')], [uso('CONJUNTA', ['A+A'], ['firmar_cheques'], { grupo: 'A' })], { deed_number: '1', fecha_emision: '2024-01-01' });
+  const fila = (n, u) => ({ nombre: `APELLIDO${n} Nombre${n}`, cuit: CUIT(n), dni: String(n), ente: '', observacion: '', monto_hasta: null, revocado: false, uso: u });
+  const conj = { grupo: 'A', tipo: 'CONJUNTA', tipos: ['CONJUNTA'], combinaciones: ['A+A'], texto: 'A CONJUNTA A+A', limite: null };
+  const actas = [{ razon_social: 'EMPRESA DE PRUEBA SA', fecha: '2025-10-19', autoridades: [{ nombre_completo: 'APELLIDO3 Nombre3', dni: '3', rol: 'Presidente' }] }];
+  const prueba = (letra, rol = 'Presidente') => {
+    const ac = [{ ...actas[0], autoridades: [{ ...actas[0].autoridades[0], rol }] }];
+    const cliente = { cliente: 'EMPRESA DE PRUEBA SA', cuit: '30000000007', marcas: {}, firmantes: [fila(1, conj), fila(2, conj),
+      fila(3, { grupo: letra, tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: letra + ' INDIVIDUAL', limite: null })] };
+    const jsons = [p].concat(M.poderesFirmantesD(cliente, [p], ac)).map(x => M.jsonPoder(x, cliente, {}));
+    return M.jsonBastanteoV1(M.jsonBastanteoUnico(jsons, cliente), cliente, { fuente: 'planilla', jsons });
+  };
+  const c = prueba('C');
+  assert.deepEqual(c.reglasFirma.map(r => r.descripcion), ['Grupo A - firma conjunta A+A', 'Grupo C - firma individual']);
+  const a = prueba('A');
+  assert.deepEqual(a.reglasFirma.map(r => r.descripcion), ['Grupo A - firma conjunta A+A', 'Grupo D - firma individual']);
+  assert.ok(a.apoderados.some(x => x.grupos.includes('D')));
+  // Un director que no es presidente no suma nada.
+  assert.deepEqual(prueba('C', 'Director Titular').reglasFirma.map(r => r.descripcion), ['Grupo A - firma conjunta A+A']);
 });
 
 // Cruce con SAC: poderes sin vencimiento cargado en Complif cuyo texto dice la vigencia.

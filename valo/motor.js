@@ -1561,15 +1561,26 @@
     const pres = presidentesDeActas(actas);
     ((cliente && cliente.firmantes) || []).forEach(f => { delete f.presidentePorActa; });
     const aIndividual = (poderes || []).some(p => p.apoderados.some(a => letraGrupo(a.grupo) === 'A') && (p.usos || []).some(u => /INDIVIDUAL|INDISTINTA/.test(u.tipo || '')));
+    // Presidente de la última acta que el resumen pone con firma INDIVIDUAL y cuyos poderes solo le dan firma conjunta: la
+    // individual viene del acta (representación legal) y se suma a lo que le dan los poderes.
+    const gruposPoderes = new Set((poderes || []).flatMap(p => (p.apoderados || []).map(a => letraGrupo(a.grupo)).concat((p.usos || []).flatMap(u => u.grupos || (u.grupo ? [u.grupo] : [])))).filter(Boolean));
+    const individualDelActa = f => {
+      const tipos = (f.uso && (f.uso.tipos || [f.uso.tipo])) || [];
+      if (!tipos.includes('INDIVIDUAL') || !pres.some(p => mismoFirmante(p, f))) return false;
+      return !(poderes || []).some(p => (p.apoderados || []).some(a => mismoFirmante(a, f)) && (p.usos || []).some(u => /INDIVIDUAL|INDISTINTA/.test(u.tipo || '')
+        && (!(u.grupos || []).length || (u.grupos || []).includes(letraGrupo((p.apoderados.find(a => mismoFirmante(a, f)) || {}).grupo)))));
+    };
     return ((cliente && cliente.firmantes) || []).filter(f => !f.revocado
       // "D" es el presidente cuando firma individual (o lo dice el texto / el acta). "D CONJUNTA: A+D, B+D…" con varios
       // firmantes es un grupo D de un poder, no el presidente.
       && ((f.uso && f.uso.grupo === 'D' && !(f.uso.tipos || [f.uso.tipo]).every(t => t === 'CONJUNTA')) || /\bpresident[ea]\b|\bsocio\s+gerente\b/i.test(f.observacion || '')
         || pres.some(p => mismoFirmante(p, f)) || ((cliente && cliente.presidentes) || []).some(p => firmanteDe({ nombre_completo: p }, [f])))
-      && !(poderes || []).some(p => conUsoEnPoder(p, f))).map(f => {
+      && (!(poderes || []).some(p => conUsoEnPoder(p, f)) || individualDelActa(f))).map(f => {
       // Sin grupo en el resumen: grupo A (firma individual con todas las facultades). Si los poderes ya tienen un grupo A
       // con firma individual, se usa la D, para no darles las facultades del presidente a los demás de ese grupo.
-      const letra = (f.uso && f.uso.grupo) || (aIndividual ? 'D' : 'A');
+      // Presidente que también está en un poder conjunto: su letra del resumen, salvo que sea un grupo de los poderes (D).
+      const enPoder = (poderes || []).some(p => conUsoEnPoder(p, f));
+      const letra = enPoder ? (f.uso && f.uso.grupo && !gruposPoderes.has(f.uso.grupo) ? f.uso.grupo : 'D') : (f.uso && f.uso.grupo) || (aIndividual ? 'D' : 'A');
       // Presidente por el acta (no por el resumen): el control lo muestra en el punto "Poder".
       const porActa = pres.find(p => mismoFirmante(p, f));
       if (porActa) f.presidentePorActa = { rol: porActa.rol || 'Presidente', grupo: letra, vencimiento: porActa.vencimiento || null };
@@ -3498,7 +3509,7 @@
   };
   const usoRestringido = e => USO_RESTRINGIDO.test(`${e.estructura_de_firma || ''} ${e.limitaciones || ''}`) || soloBajoRiesgo(e);
   function jsonBastanteoUnico(jsons, cliente) {
-    jsons = jsons.map(j => Object.assign({}, j));
+    jsons = jsons.map(j => Object.defineProperty(Object.assign({}, j), 'origenActa', { value: !!j.origenActa, enumerable: false }));
     const letra = n => { let s = ''; n++; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
     const personas = new Map(); // id + tipo → datos
     // Uso individual de alcance restringido ("solo para endoso para depósito", "E-BANVAL") en un poder que tiene firma
@@ -3518,7 +3529,7 @@
       const grupoPoder = letraGrupo(a.grupo) || e.grupo || '';
       const grupoDesc = !grupoPoder && a.grupo ? normalizar(a.grupo) : '';
       const k = a.numero_de_identificacion + '|' + (e.tipo_de_firma || '') + '|' + grupoPoder + '|' + grupoDesc;
-      if (!personas.has(k)) personas.set(k, { apoderado: a, grupoPoder, grupoDesc, tipo: e.tipo_de_firma, individual: e.firma_individual, conjunta: e.firma_conjunta,
+      if (!personas.has(k)) personas.set(k, { apoderado: a, grupoPoder, grupoDesc, tipo: e.tipo_de_firma, deActa: !!j.origenActa, individual: e.firma_individual, conjunta: e.firma_conjunta,
         facultades: Object.fromEntries(BASTANTEO_CLAVES.map(c => [c, false])), limitaciones: new Set(), escrituras: new Set(), estructuras: new Set(), combinaciones: new Set() });
       const p = personas.get(k);
       if ((j.fecha_emision || '') > (p.fecha || '')) p.fecha = j.fecha_emision;
@@ -3533,15 +3544,16 @@
     // Una persona en varios grupos de los poderes (A, B, C…): vale la asignación del poder más reciente (por fecha de emisión;
     // si no la tiene, o hay empate, la primera letra) y se descartan las demás.
     const primera = new Map();
+    // (La firma del presidente por el acta no compite con la del poder: se suma.)
     personas.forEach(p => {
-      if (!p.grupoPoder) return;
+      if (!p.grupoPoder || p.deActa) return;
       const id = p.apoderado.numero_de_identificacion, g = primera.get(id);
       if (!g || (p.fecha || '') > g.fecha || ((p.fecha || '') === g.fecha && p.grupoPoder < g.grupo)) primera.set(id, { grupo: p.grupoPoder, fecha: p.fecha || '' });
     });
     const descartados = {};
     personas.forEach((p, k) => {
       const id = p.apoderado.numero_de_identificacion;
-      if (p.grupoPoder && p.grupoPoder !== (primera.get(id) || {}).grupo) { (descartados[id] = descartados[id] || new Set()).add(p.grupoPoder); personas.delete(k); }
+      if (p.grupoPoder && !p.deActa && p.grupoPoder !== (primera.get(id) || {}).grupo) { (descartados[id] = descartados[id] || new Set()).add(p.grupoPoder); personas.delete(k); }
     });
     const grupos = new Map();
     // Con letras en la planilla del cliente, las letras de los poderes se renombran con las de la planilla: ahí los grupos sin letra
@@ -4056,14 +4068,14 @@
     // E-BANVAL) en un poder con firma conjunta: no es una regla aparte (igual que en el JSON único); se avisa.
     // Letra de cada persona en el poder MÁS RECIENTE en que figura (los grupos de un poder viejo no valen para quien cambió de letra en uno posterior).
     const ultimaLetra = new Map();
-    [...(opciones.jsons || [])].sort((x, y) => String(x.fecha_emision || '').localeCompare(String(y.fecha_emision || ''))).forEach(j =>
+    [...(opciones.jsons || [])].filter(j => !j.origenActa).sort((x, y) => String(x.fecha_emision || '').localeCompare(String(y.fecha_emision || ''))).forEach(j =>
       (j.apoderados || []).forEach(a => { const l = letraGrupo(a.grupo); if (l) ultimaLetra.set(a.numero_de_identificacion, l); }));
     const porUso = (opciones.jsons || []).flatMap(j => {
       const conConjunta = (j.estructuras_de_firma || []).some(e => e.firma_conjunta);
       return (j.estructuras_de_firma || []).map(e => {
         // Firma individual restringida: va como una regla de "cualquiera de todos los grupos" con las facultades concretas del uso, si las tiene.
         return conConjunta && e.firma_individual && !e.firma_conjunta && usoRestringido(e) ? Object.assign({}, e, { _restringida: true }) : e;
-      }).map(e => Object.assign({}, e, { _fecha: j.fecha_emision || '', _deed: j.deed_number || '', _complementario: !!j.complementario, vencimiento: j.origenActa ? (e.vencimiento || '') : '',
+      }).map(e => Object.assign({}, e, { _fecha: j.fecha_emision || '', _deed: j.deed_number || '', _complementario: !!j.complementario, _deActa: !!j.origenActa, vencimiento: j.origenActa ? (e.vencimiento || '') : '',
         _letraEnPoder: new Map((j.apoderados || []).map(a => [a.numero_de_identificacion, letraGrupo(a.grupo)])) }));
     });
     // Control de lectura: si el texto de un uso conjunto nombra un grupo ("con Firma B", "un Tipo de Firma C") que las
@@ -4134,6 +4146,17 @@
         });
       });
     }
+    // Presidente por el acta que la planilla pone en la letra de otros apoderados (A con firma conjunta): su firma individual con
+    // todas las facultades no puede ser una regla de todo ese grupo. Va con la letra de su presidencia (D) y se avisa.
+    if (fuente === 'planilla') porUso.filter(e => e._deActa && e.firma_individual && !e.firma_conjunta).forEach(e => (e.apoderados || []).forEach(id => {
+      const propia = e._letraEnPoder && e._letraEnPoder.get(id), f = planillaDe.get(id), l = f && f.uso && f.uso.grupo;
+      if (!propia || !l || l === propia || reasignado.has(id)) return;
+      const otros = apoderadosU.some(x => x.numero_de_identificacion !== id && (() => { const g = planillaDe.get(x.numero_de_identificacion); return g && g.uso && g.uso.grupo === l; })());
+      if (!otros) return;
+      reasignado.set(id, propia);
+      const a = apoderadosU.find(x => x.numero_de_identificacion === id);
+      avisos.push(`${(a && a.nombre_completo) || id}: presidente según el acta con firma individual y todas las facultades; la planilla lo pone en el grupo ${l} con otros apoderados, así que va en el grupo ${propia} (si no, la firma individual valdría para todo el grupo ${l}).`);
+    }));
     // Usos con varios montos según la operación: una regla por cláusula (cada una con su monto y sus facultades).
     const usosAProcesar = (exacto ? porUso : unico.estructuras_de_firma || []).flatMap(e => {
       const v = exacto ? variantesPorClausulas(e) : null;
@@ -4182,7 +4205,8 @@
       }
       if (e.firma_individual && !e.firma_conjunta) {
         // Quien en un poder posterior pasó a otra letra no puede validarse con la firma individual de un poder más viejo que lo tenía en otra.
-        if (e._letraEnPoder) {
+        // (La firma del presidente por el acta no es de un poder viejo: se suma a la del poder.)
+        if (e._letraEnPoder && !e._deActa) {
           const cambioDeLetra = id => { const propia = e._letraEnPoder.get(id), ultima = ultimaLetra.get(id); return !!(propia && ultima && propia !== ultima); };
           const quedan = (e.apoderados || []).filter(id => !cambioDeLetra(id));
           if (quedan.length < (e.apoderados || []).length) {
