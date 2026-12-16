@@ -2263,7 +2263,8 @@
   }
   function controlResumenBase(unico, cliente, actas, revocados) {
     const firmantes = (cliente && cliente.firmantes) || [];
-    const presidentes = (actas ? presidentesDeActas(actas) : []).concat(((cliente && cliente.presidentes) || []).map(n => ({ nombre_completo: n })));
+    const actasPres = actas ? presidentesDeActas(actas) : [];
+    const presidentes = actasPres.slice().concat(((cliente && cliente.presidentes) || []).map(n => ({ nombre_completo: n })));
     const textoDe = (f, res) => `${res.texto || ''} ${f.observacion || ''}`;
     const base = firmantes.map(f => {
       const ids = [f.cuit, f.dni].filter(Boolean).map(x => String(Number(String(x).replace(/\D/g, ''))));
@@ -2389,8 +2390,26 @@
       // "D" / "(Presidente)" en el resumen: el presidente firma con todas las facultades aunque también sea apoderado.
       const dicePres = /\bpresident[ea]\b/i.test(textoDe(f, res));
       const presActa = presidentes.some(p => firmanteDe(p, [f]));
+      // Presidente de la última acta que el resumen pone con firma INDIVIDUAL aunque sus poderes solo le den firma conjunta:
+      // la firma individual viene del acta (representación legal), no del poder.
+      const presDelActa = actasPres.find(p => mismoFirmante(p, f));
+      const resTiposP = res.tipos && res.tipos.length ? res.tipos : res.tipo ? [res.tipo] : [];
+      const individualPorActa = !!presDelActa && resTiposP.includes('INDIVIDUAL') && !est.some(e => !e.firma_conjunta);
+      const vtoPres = presDelActa && presDelActa.vencimiento, presVencido = !!(vtoPres && vtoPres < claveDia((cliente && cliente.hoy) || new Date()));
+      let presIndiv = null;
+      const notaPres = presVencido ? ` (mandato vencido el ${vtoPres.split('-').reverse().join('/')}: pedir el acta vigente)` : '';
+      if (individualPorActa && est.some(e => e.grupo === res.grupo)) {
+        // Mismo grupo que en el poder: se controla como cualquier firmante, pero la individual la da el acta.
+        presIndiv = { ok: presVencido ? null : true, resumen: resTiposP.join(' / '), poder: `CONJUNTA en los poderes; INDIVIDUAL como ${presDelActa.rol || 'presidente'} según el acta` + notaPres };
+      }
       // (Solo si el grupo del resumen no coincide con el de los poderes; si coincide, se controla como a cualquier firmante.)
-      if ((res.grupo === 'D' || dicePres) && (presActa || dicePres) && !est.some(e => e.grupo === res.grupo)) {
+      if ((res.grupo === 'D' || dicePres || individualPorActa) && (presActa || dicePres) && !est.some(e => e.grupo === res.grupo)) {
+        if (individualPorActa && !(res.grupo === 'D' || dicePres)) {
+          fila.presidente = true;
+          fila.puntos.push({ punto: 'Uso de firma', ok: presVencido ? null : true, resumen: resTiposP.join(' / '), poder: `INDIVIDUAL como ${presDelActa.rol || 'presidente'} según el acta (en los poderes: ${[...new Set(est.map(e => e.tipo_de_firma).filter(Boolean))].join(' / ') || 'CONJUNTA'})` + notaPres });
+          fila.puntos.push({ punto: 'Grupo', ok: presVencido ? null : true, resumen: res.grupo || '—', poder: `${presDelActa.rol || 'Presidente'} según el acta: todas las facultades; en los poderes: grupo ${[...new Set(est.map(e => e.grupo))].join(', ')}` });
+          return fila;
+        }
         fila.presidente = true;
         fila.puntos.push({ punto: 'Grupo', ok: presActa ? true : null, resumen: res.grupo || 'Presidente',
           poder: presActa ? 'Presidente (o socio gerente) según el acta o el resumen: todas las facultades' : 'Presidente según el resumen (no está en las actas de Complif); en los poderes: grupo ' + [...new Set(est.map(e => e.grupo))].join(', ') });
@@ -2419,7 +2438,8 @@
       const masRestrictivo = faltaTipo.length === 1 && faltaTipo[0] === 'CONJUNTA' && tipos.includes('INDIVIDUAL');
       // El poder le da una firma individual restringida ("solo endoso para depósito", E-BANVAL) que quedó como limitación.
       const restringida = faltaTipo.length === 1 && faltaTipo[0] === 'INDIVIDUAL' && est.some(e => /Firma individual restringida/.test(e.limitaciones || ''));
-      fila.puntos.push(restringida ? { punto: 'Uso de firma', ok: null, resumen: resTipos.join(' / '), poder: tipos.join(' / '), detalle: 'el poder solo le da una firma individual restringida (ver limitaciones)' }
+      fila.puntos.push(presIndiv && faltaTipo.length === 1 && faltaTipo[0] === 'INDIVIDUAL' ? Object.assign({ punto: 'Uso de firma' }, presIndiv)
+        : restringida ? { punto: 'Uso de firma', ok: null, resumen: resTipos.join(' / '), poder: tipos.join(' / '), detalle: 'el poder solo le da una firma individual restringida (ver limitaciones)' }
         : masRestrictivo ? { punto: 'Uso de firma', ok: null, resumen: resTipos.join(' / '), poder: tipos.join(' / '), detalle: 'el poder le da firma individual; el resumen (conjunta) es más restrictivo' }
         : { punto: 'Uso de firma', ok: !resTipos.length ? null : !faltaTipo.length, resumen: resTipos.join(' / ') || '—', poder: tipos.join(' / ') || '—' });
       // Si el poder no asigna grupos, la letra la pone la página (por las facultades): no se compara.

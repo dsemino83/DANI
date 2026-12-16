@@ -385,6 +385,32 @@ test('control: presidente del acta con el mandato vencido queda "a revisar" en e
   assert.equal(prueba(null).ok, true);
 });
 
+// Cruce con SAC: presidente de la última acta que también está en un poder con firma conjunta. El resumen le da firma
+// INDIVIDUAL (por la representación legal del acta) y el control daba "Uso de firma" y "Grupo" como diferencia.
+test('control: presidente del acta con poder conjunto y firma individual en el resumen no es diferencia', () => {
+  const p = poder([persona(1, 'A'), persona(2, 'A'), persona(3, 'A')], [uso('CONJUNTA', ['A+A'], ['firmar_cheques'], { grupo: 'A' })]);
+  const fila = (n, u) => ({ nombre: `APELLIDO${n} Nombre${n}`, cuit: CUIT(n), dni: String(n), ente: '', observacion: '', monto_hasta: null, revocado: false, uso: u });
+  const conj = { grupo: 'A', tipo: 'CONJUNTA', tipos: ['CONJUNTA'], combinaciones: ['A+A'], texto: 'A CONJUNTA A+A', limite: null };
+  const prueba = (rol, usoPres, vto) => {
+    const actas = [{ razon_social: 'EMPRESA DE PRUEBA SA', fecha: '2025-10-19', autoridades: [{ nombre_completo: 'APELLIDO3 Nombre3', dni: '3', rol, vencimiento: vto || null }] }];
+    const cliente = { cliente: 'EMPRESA DE PRUEBA SA', cuit: '30000000007', hoy: new Date(2026, 11, 16), firmantes: [fila(1, conj), fila(2, conj), fila(3, usoPres)] };
+    const pres = M.poderesFirmantesD(cliente, [p], actas);
+    const unico = M.jsonBastanteoUnico([p].concat(pres).map(x => M.jsonPoder(x, cliente, {})), cliente);
+    return M.controlResumen(unico, cliente, actas, {}).find(c => c.nombre === 'APELLIDO3 Nombre3').puntos;
+  };
+  const indivC = { grupo: 'C', tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: 'C INDIVIDUAL', limite: null };
+  const r = prueba('Presidente', indivC);
+  assert.deepEqual(r.filter(x => x.ok === false), []);
+  assert.match(r.find(x => x.punto === 'Uso de firma').poder, /INDIVIDUAL como Presidente según el acta/);
+  // Mismo grupo que el poder: la individual igual la da el acta.
+  const r2 = prueba('Presidente', { grupo: 'A', tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: 'A INDIVIDUAL', limite: null });
+  assert.equal(r2.find(x => x.punto === 'Uso de firma').ok, true);
+  // Mandato vencido: a revisar.
+  assert.equal(prueba('Presidente', indivC, '2026-05-31').find(x => x.punto === 'Uso de firma').ok, null);
+  // Un director que no es presidente sigue dando diferencia.
+  assert.equal(prueba('Director Titular', indivC).find(x => x.punto === 'Uso de firma').ok, false);
+});
+
 // Cruce con SAC: poderes sin vencimiento cargado en Complif cuyo texto dice la vigencia.
 test('Complif: vigencia escrita en el poder cuando no hay vencimiento cargado', () => {
   assert.equal(M.vigenciaDelTexto({ fecha_emision: '2026-11-03', alcance: 'Vigencia de tres (3) años contados desde la fecha de la escritura.' }), '2029-11-03');
