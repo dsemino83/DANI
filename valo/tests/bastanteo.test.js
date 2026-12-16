@@ -435,6 +435,22 @@ test('bastanteo: presidente del acta con poder conjunto suma la regla individual
   assert.deepEqual(prueba('C', 'Director Titular').reglasFirma.map(r => r.descripcion), ['Grupo A - firma conjunta A+A']);
 });
 
+// Chequeo del 16/12: tres firmantes "Ricardo Leopoldo Mascaretti" (P), (H) y (N) con CUITs distintos. Un acta sin documento no
+// dice cuál es el presidente: ninguno toma la firma individual del acta. Con documento, solo el que coincide.
+test('control: presidente del acta con homónimos en el resumen solo vale si el documento coincide', () => {
+  const p = poder([1, 2, 4].map(n => ({ nombre_completo: 'Ricardo MASCARETTI', dni: String(n), cuit: '', grupo: 'A' })), [uso('CONJUNTA', ['A+A'], ['firmar_cheques'], { grupo: 'A' })]);
+  const indiv = { grupo: 'A', tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: 'A INDISTINTA', limite: null };
+  const conj = { grupo: 'A', tipo: 'CONJUNTA', tipos: ['CONJUNTA'], combinaciones: ['A+A'], texto: 'A CONJUNTA A+A', limite: null };
+  const f = (n, sufijo, u) => ({ nombre: `RICARDO MASCARETTI ${sufijo}`, cuit: CUIT(n), dni: String(n), ente: '', observacion: '', monto_hasta: null, revocado: false, uso: u });
+  const prueba = dniActa => {
+    const cliente = { cliente: 'EMPRESA DE PRUEBA SA', cuit: '30000000007', firmantes: [f(1, '(P)', indiv), f(2, '(H)', indiv), f(4, '(N)', conj)] };
+    const actas = [{ razon_social: 'EMPRESA DE PRUEBA SA', fecha: '2025-10-19', autoridades: [{ nombre_completo: 'Ricardo Mascaretti', dni: dniActa, rol: 'Presidente' }] }];
+    return M.poderesFirmantesD(cliente, [p], actas).map(x => x.apoderados[0].nombre_completo);
+  };
+  assert.deepEqual(prueba(''), []);
+  assert.deepEqual(prueba('2'), ['RICARDO MASCARETTI (H)']);
+});
+
 // Cruce con SAC: poderes sin vencimiento cargado en Complif cuyo texto dice la vigencia.
 test('Complif: vigencia escrita en el poder cuando no hay vencimiento cargado', () => {
   assert.equal(M.vigenciaDelTexto({ fecha_emision: '2026-11-03', alcance: 'Vigencia de tres (3) años contados desde la fecha de la escritura.' }), '2029-11-03');

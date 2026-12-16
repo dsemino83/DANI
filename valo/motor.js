@@ -1548,6 +1548,12 @@
     const a = palabrasNombre(p.nombre_completo), b = palabrasNombre(f.nombre);
     return a.length < 2 || b.length < 2 || a.filter(w => b.includes(w)).length >= 2 || nombresParecidos(p.nombre_completo, f.nombre);
   };
+  // Presidente del acta que coincide con el firmante sin ambigüedad: si el acta no trae documento y el resumen tiene homónimos
+  // con documentos distintos (padre, hijo y nieto con el mismo nombre), no se sabe cuál es y no se toma.
+  const idFirmante = f => String(f.cuit || f.dni || '').replace(/\D/g, '');
+  const doc8 = x => { const c = String(x.cuit || '').replace(/\D/g, ''), d = String(x.dni || '').replace(/\D/g, ''); return d ? d.replace(/^0+/, '') : c.length === 11 ? c.slice(2, 10).replace(/^0+/, '') : ''; };
+  const presidenteSinDudas = (p, f, firmantes) => mismoFirmante(p, f) && (doc8(p) ? !doc8(f) || doc8(p) === doc8(f)
+    : !(firmantes || []).some(g => g !== f && idFirmante(g) && idFirmante(g) !== idFirmante(f) && mismoFirmante(p, g)));
   // ¿El poder le da al firmante algún uso de firma? Figurar como apoderado sin que ningún uso lo alcance (el uso es de
   // grupos que no son el suyo) no cuenta: para el control es como no tener poder.
   function conUsoEnPoder(p, f) {
@@ -1566,7 +1572,7 @@
     const gruposPoderes = new Set((poderes || []).flatMap(p => (p.apoderados || []).map(a => letraGrupo(a.grupo)).concat((p.usos || []).flatMap(u => u.grupos || (u.grupo ? [u.grupo] : [])))).filter(Boolean));
     const individualDelActa = f => {
       const tipos = (f.uso && (f.uso.tipos || [f.uso.tipo])) || [];
-      if (!tipos.includes('INDIVIDUAL') || !pres.some(p => mismoFirmante(p, f))) return false;
+      if (!tipos.includes('INDIVIDUAL') || !pres.some(p => presidenteSinDudas(p, f, cliente && cliente.firmantes))) return false;
       return !(poderes || []).some(p => (p.apoderados || []).some(a => mismoFirmante(a, f)) && (p.usos || []).some(u => /INDIVIDUAL|INDISTINTA/.test(u.tipo || '')
         && (!(u.grupos || []).length || (u.grupos || []).includes(letraGrupo((p.apoderados.find(a => mismoFirmante(a, f)) || {}).grupo)))));
     };
@@ -1574,7 +1580,7 @@
       // "D" es el presidente cuando firma individual (o lo dice el texto / el acta). "D CONJUNTA: A+D, B+D…" con varios
       // firmantes es un grupo D de un poder, no el presidente.
       && ((f.uso && f.uso.grupo === 'D' && !(f.uso.tipos || [f.uso.tipo]).every(t => t === 'CONJUNTA')) || /\bpresident[ea]\b|\bsocio\s+gerente\b/i.test(f.observacion || '')
-        || pres.some(p => mismoFirmante(p, f)) || ((cliente && cliente.presidentes) || []).some(p => firmanteDe({ nombre_completo: p }, [f])))
+        || pres.some(p => presidenteSinDudas(p, f, cliente.firmantes)) || ((cliente && cliente.presidentes) || []).some(p => firmanteDe({ nombre_completo: p }, [f])))
       && (!(poderes || []).some(p => conUsoEnPoder(p, f)) || individualDelActa(f))).map(f => {
       // Sin grupo en el resumen: grupo A (firma individual con todas las facultades). Si los poderes ya tienen un grupo A
       // con firma individual, se usa la D, para no darles las facultades del presidente a los demás de ese grupo.
@@ -1582,7 +1588,7 @@
       const enPoder = (poderes || []).some(p => conUsoEnPoder(p, f));
       const letra = enPoder ? (f.uso && f.uso.grupo && !gruposPoderes.has(f.uso.grupo) ? f.uso.grupo : 'D') : (f.uso && f.uso.grupo) || (aIndividual ? 'D' : 'A');
       // Presidente por el acta (no por el resumen): el control lo muestra en el punto "Poder".
-      const porActa = pres.find(p => mismoFirmante(p, f));
+      const porActa = pres.find(p => presidenteSinDudas(p, f, cliente.firmantes));
       if (porActa) f.presidentePorActa = { rol: porActa.rol || 'Presidente', grupo: letra, vencimiento: porActa.vencimiento || null };
       const persona = { nombre_completo: f.nombre, dni: f.dni || '', cuit: f.cuit || '', grupo: letra };
       const u = { tipo: 'INDIVIDUAL', descripcion: 'Presidente: todas las facultades', limitaciones: null, grupo: letra, grupos: [letra], combinaciones: [letra],
@@ -2403,7 +2409,7 @@
       const presActa = presidentes.some(p => firmanteDe(p, [f]));
       // Presidente de la última acta que el resumen pone con firma INDIVIDUAL aunque sus poderes solo le den firma conjunta:
       // la firma individual viene del acta (representación legal), no del poder.
-      const presDelActa = actasPres.find(p => mismoFirmante(p, f));
+      const presDelActa = actasPres.find(p => presidenteSinDudas(p, f, firmantes));
       const resTiposP = res.tipos && res.tipos.length ? res.tipos : res.tipo ? [res.tipo] : [];
       const individualPorActa = !!presDelActa && resTiposP.includes('INDIVIDUAL') && !est.some(e => !e.firma_conjunta);
       const vtoPres = presDelActa && presDelActa.vencimiento, presVencido = !!(vtoPres && vtoPres < claveDia((cliente && cliente.hoy) || new Date()));
