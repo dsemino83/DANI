@@ -1572,7 +1572,7 @@
       const letra = (f.uso && f.uso.grupo) || (aIndividual ? 'D' : 'A');
       // Presidente por el acta (no por el resumen): el control lo muestra en el punto "Poder".
       const porActa = pres.find(p => mismoFirmante(p, f));
-      if (porActa) f.presidentePorActa = { rol: porActa.rol || 'Presidente', grupo: letra };
+      if (porActa) f.presidentePorActa = { rol: porActa.rol || 'Presidente', grupo: letra, vencimiento: porActa.vencimiento || null };
       const persona = { nombre_completo: f.nombre, dni: f.dni || '', cuit: f.cuit || '', grupo: letra };
       const u = { tipo: 'INDIVIDUAL', descripcion: 'Presidente: todas las facultades', limitaciones: null, grupo: letra, grupos: [letra], combinaciones: [letra],
         facultades: Object.fromEntries(BASTANTEO_CLAVES.map(k => [k, true])) };
@@ -1945,7 +1945,21 @@
   };
   function vencimientoComplif(doc) {
     const v = String((doc && doc.expiration_date) || (doc && doc.ocr_data_responses && doc.ocr_data_responses.fecha_vencimiento) || '').slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(v) && v < '2199-01-01' ? v : null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v) && v < '2199-01-01') return v;
+    return doc && doc.ocr_data_responses ? vigenciaDelTexto(doc.ocr_data_responses) : null;
+  }
+  // Sin vencimiento cargado en Complif: la vigencia escrita en el poder. "Vigencia de tres (3) años contados desde la fecha de la
+  // escritura" / "por el plazo de 2 años" → fecha de emisión + N años; "hasta el 30 de junio de 2028" → esa fecha.
+  const MESES_VIG = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'setiembre', 'octubre', 'noviembre', 'diciembre'];
+  const NUM_VIG = { un: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10 };
+  function vigenciaDelTexto(ocr) {
+    const t = normalizar(typeof ocr === 'string' ? ocr : JSON.stringify(ocr));
+    const h = /\b(?:vigencia|vigente|validez|valido)(?: [a-z0-9]+){0,6}? hasta el (\d{1,2}) de ([a-z]+) de (\d{4})\b/.exec(t);
+    if (h && MESES_VIG.includes(h[2])) { const m = MESES_VIG.indexOf(h[2]) + 1 - (MESES_VIG.indexOf(h[2]) > 8 ? 1 : 0); return `${h[3]}-${String(m).padStart(2, '0')}-${h[1].padStart(2, '0')}`; }
+    const a = /\b(?:vigencia|validez|(?:poder|mandato)(?: [a-z]+){0,4}? (?:el )?(?:plazo|termino)) (?:de|por) (?:(un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) )?(?:(\d{1,2}) )?anos?\b/.exec(t);
+    const n = a ? Number(a[2] || NUM_VIG[a[1]] || 0) : 0;
+    const f = isoFecha(complifCampo(ocr, ['fecha_emision', 'issue_date', 'fecha_escritura', 'fecha']));
+    return n && f ? `${Number(f.slice(0, 4)) + n}${f.slice(4)}` : null;
   }
   function poderSimpleComplif(doc) {
     const ocr = complifBuscar(doc.ocr_data_responses != null ? doc.ocr_data_responses : doc, x => !Array.isArray(x) && Array.isArray(complifJson(x.authorized_agents)));
@@ -2367,7 +2381,11 @@
       if (f.revocaPendiente) fila.puntos.push({ punto: 'Poder', ok: null, resumen: f.textoRevocacion || 'revocación pendiente', poder: 'Tiene un poder vigente', detalle: 'el resumen anota una revocación todavía no formalizada: el poder sigue vigente' });
       // Presidente según el acta, sin uso de firma en los poderes: se toma como apoderado (firma individual, todas las facultades).
       if (f.presidentePorActa && !f.revocado) { const o = datosOnboarding(f, actas);
-        fila.puntos.push({ punto: 'Poder', ok: true, resumen: res.texto || '—', poder: `${f.presidentePorActa.rol} según el ${o ? o.documento + (o.fecha ? ' del ' + o.fecha : '') : 'acta'}: se toma como apoderado, grupo ${f.presidentePorActa.grupo}, firma individual con todas las facultades` }); }
+        // Mandato vencido según el acta (fecha + plazo, o vencimiento de Complif): no se contradice con el resumen (sigue en el cargo
+        // hasta que lo reemplacen), pero hay que pedir el acta nueva: queda "a revisar".
+        const vto = f.presidentePorActa.vencimiento, vencido = !!(vto && vto < claveDia((cliente && cliente.hoy) || new Date()));
+        fila.puntos.push({ punto: 'Poder', ok: vencido ? null : true, resumen: res.texto || '—', poder: `${f.presidentePorActa.rol} según el ${o ? o.documento + (o.fecha ? ' del ' + o.fecha : '') : 'acta'}: se toma como apoderado, grupo ${f.presidentePorActa.grupo}, firma individual con todas las facultades`
+          + (vencido ? ` (mandato vencido el ${vto.split('-').reverse().join('/')})` : ''), ...(vencido ? { detalle: 'el mandato del acta está vencido: pedir el acta de designación de autoridades vigente' } : {}) }); }
       // "D" / "(Presidente)" en el resumen: el presidente firma con todas las facultades aunque también sea apoderado.
       const dicePres = /\bpresident[ea]\b/i.test(textoDe(f, res));
       const presActa = presidentes.some(p => firmanteDe(p, [f]));
@@ -7187,7 +7205,7 @@ try {
     return { sector: candidatos.includes(sectorActual) ? sectorActual : candidatos[0], funcion: fid };
   }
 
-  const api = { revocacionDe, normalizarEcheq, echeqsDeRespuesta, leerClientesCobis, lineaCobisEcheq, interfazCobisEcheq, resultadoAceptacion, fechaEcheq, razonDelArchivo, razonPorCuit,
+  const api = { vencimientoComplif, vigenciaDelTexto, revocacionDe, normalizarEcheq, echeqsDeRespuesta, leerClientesCobis, lineaCobisEcheq, interfazCobisEcheq, resultadoAceptacion, fechaEcheq, razonDelArchivo, razonPorCuit,
     PROVINCIAS, FIJOS, COLS_REPORTE, FORMATOS, COLUMNAS_MONTO, CAMPOS_INTERFAZ,
     leerTxtMeli, bancoMeliDeTxt, bancosParaMeli,
     sqlExtraccionCartera, bookmarkletCartera, scriptPowerShellCartera, comandoTareaCartera, IMPORTES_CARTERA,

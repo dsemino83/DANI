@@ -365,6 +365,38 @@ test('control: el presidente del acta sin uso de firma en los poderes se toma co
   assert.equal(M.poderesFirmantesD(cliente, [p3], actas)[0].usos[0].grupo, 'D');
 });
 
+// Cruce con SAC: presidentes con el mandato del acta vencido (fecha del acta + plazo, o vencimiento de Complif) daban "Poder" OK.
+// No contradice al resumen (sigue en el cargo hasta que lo reemplacen) pero hay que pedir el acta nueva: queda a revisar.
+test('control: presidente del acta con el mandato vencido queda "a revisar" en el punto Poder', () => {
+  const p = poder([persona(1, 'B'), persona(2, 'B')], [uso('CONJUNTA', ['B+B'], ['firmar_cheques'], { grupo: 'B' })]);
+  const fila = (n, u) => ({ nombre: `APELLIDO${n} Nombre${n}`, cuit: CUIT(n), dni: String(n), ente: '', observacion: '', monto_hasta: null, revocado: false, uso: u });
+  const prueba = vto => {
+    const actas = [{ razon_social: 'EMPRESA DE PRUEBA SA', fecha: '2023-10-19', autoridades: [{ nombre_completo: 'APELLIDO3 Nombre3', dni: '3', rol: 'Presidente', vencimiento: vto }] }];
+    const cliente = { cliente: 'EMPRESA DE PRUEBA SA', cuit: '30000000007', hoy: new Date(2026, 11, 16), firmantes: [
+      fila(1, { grupo: 'B', tipo: 'CONJUNTA', tipos: ['CONJUNTA'], combinaciones: ['B+B'], texto: 'B CONJUNTA B+B', limite: null }), fila(3, null)] };
+    const pres = M.poderesFirmantesD(cliente, [p], actas);
+    const unico = M.jsonBastanteoUnico([p].concat(pres).map(x => M.jsonPoder(x, cliente, {})), cliente);
+    return M.controlResumen(unico, cliente, actas, {}).find(c => c.nombre === 'APELLIDO3 Nombre3').puntos.find(x => x.punto === 'Poder');
+  };
+  assert.equal(prueba('2028-05-31').ok, true);
+  const v = prueba('2026-05-31');
+  assert.equal(v.ok, null);
+  assert.match(v.poder, /mandato vencido el 31\/05\/2026/);
+  assert.equal(prueba(null).ok, true);
+});
+
+// Cruce con SAC: poderes sin vencimiento cargado en Complif cuyo texto dice la vigencia.
+test('Complif: vigencia escrita en el poder cuando no hay vencimiento cargado', () => {
+  assert.equal(M.vigenciaDelTexto({ fecha_emision: '2026-11-03', alcance: 'Vigencia de tres (3) años contados desde la fecha de la escritura.' }), '2029-11-03');
+  assert.equal(M.vigenciaDelTexto({ fecha_emision: '2024-01-10', alcance: 'El presente poder tendrá vigencia hasta el 30 de setiembre de 2026.' }), '2026-09-30');
+  assert.equal(M.vigenciaDelTexto({ fecha_emision: '2024-01-10', alcance: 'Se otorga el presente poder por el plazo de 2 años.' }), '2026-01-10');
+  // Plazos de las operaciones (préstamos, plazo fijo) no son la vigencia del poder.
+  assert.equal(M.vigenciaDelTexto({ fecha_emision: '2024-01-10', alcance: 'tomar préstamos por un plazo de 2 años; constituir plazos fijos' }), null);
+  // El vencimiento cargado en Complif manda.
+  assert.equal(M.vencimientoComplif({ expiration_date: '2027-01-01', ocr_data_responses: { fecha_emision: '2020-01-01', a: 'vigencia de dos años' } }), '2027-01-01');
+  assert.equal(M.vencimientoComplif({ expiration_date: null, ocr_data_responses: { fecha_emision: '2020-01-01', a: 'vigencia de dos años' } }), '2022-01-01');
+});
+
 // Bug: "Dos apoderados A, o A con B/C, o B con A/C, o C con A/B" se leía solo como A+A (las cláusulas que empiezan con
 // la letra del grupo no se separaban) y los grupos B y C quedaban sin uso de firma ("No figura como apoderado").
 // "Grupo B o C con Grupo A" (sin coma) sigue siendo una alternativa de grupos, no otra cláusula.
