@@ -23,3 +23,11 @@ test('revocatoria sin lista de fechas ni personas sigue anulando los anteriores'
   const r = M.aplicarRevocatorias([viejo, rev], { hoy: new Date('2026-01-01') });
   assert.ok(!r.vigentes.includes(viejo));
 });
+test('"revocan todos los poderes previamente otorgados a X (DNI …)" revoca solo a X', () => {
+  const viejo = base({ fecha_emision: '2013-03-11', deed_number: '105', alcance: { complementary: true }, apoderados: [ap('Juan Perez', '11111111'), ap('Luis Gomez', '22222222'), ap('Carlos Fernando Andrade', '7621870')] });
+  const rev = base({ fecha_emision: '2017-11-15', deed_number: '557', alcance: { revoke: true, new: false }, apoderados: [],
+    usos: [{ tipo: '', descripcion: 'Revocatoria de poderes', limitaciones: 'Se revocan todos los poderes previamente otorgados a: 1) Ricardo Daniel ASTIZ (DNI 8.436.313) mediante escrituras de fechas 10/01/2007 (folio 74), 19/04/2010 (folio 1164); y 2) Carlos Fernando ANDRADE (DNI 7.621.870) mediante escrituras de fechas 20/04/2001 (folio 3998) y 11/03/2013 (folio 385). No se otorgan nuevas facultades.' }] });
+  const r = M.aplicarRevocatorias([viejo, rev], { hoy: new Date('2026-01-01') });
+  assert.ok(r.vigentes.includes(viejo));
+  assert.deepStrictEqual(viejo.apoderados.map(a => a.dni), ['11111111', '22222222']);
+});

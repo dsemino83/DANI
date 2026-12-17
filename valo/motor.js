@@ -3248,6 +3248,8 @@
   }
   // opciones.ignorar: claves (claveRevocatoria) de poderes cuya revocatoria no se aplica (excepción cargada a mano, por
   // ejemplo cuando Complif marca como revocatorio un poder que no lo es).
+  // "Se revocan todos los poderes previamente otorgados a: 1) Fulano…" es una revocación de esas personas, no de todos los poderes.
+  const RE_TODOS_PODERES = /todos\s+los\s+poderes(?!\s+(?:previamente\s+|anteriormente\s+)?(?:otorgados|conferidos)\s+(?:a|en\s+favor\s+de)\b)|la\s+totalidad|cualquier\s+poder|sin\s+excepci[oó]n/i;
   const claveRevocatoria = p => `${p.fecha_emision || ''}|${String(p.deed_number || '').replace(/\D/g, '')}`;
   // Fechas (dd/mm/aaaa) de los poderes que una revocatoria enumera ("revocar los poderes otorgados: 1- con fecha 18/05/1998 …").
   // Con tres o más fechas anteriores a la revocatoria es una lista: solo revoca los poderes de esas fechas.
@@ -3298,7 +3300,7 @@
         // aunque Complif la marque como "poder entero", revoca solo a las personas listadas (se resuelve más abajo).
         const soloListados = !(r.usos || []).some(u => u.tipo) && r.apoderados.length > 0 && p.apoderados.length > 0
           && p.apoderados.some(a => !r.apoderados.some(x => firmanteDe(x, [{ nombre: a.nombre_completo, dni: a.dni, cuit: a.cuit }])))
-          && !/todos\s+los\s+poderes|la\s+totalidad|cualquier\s+poder|sin\s+excepci[oó]n/i.test(textoRevocatorio(r));
+          && !RE_TODOS_PODERES.test(textoRevocatorio(r));
         if (soloListados && dirigida.some(x => x.alcance === 'WHOLE_POWER' || !x.agentes.length)) {
           const aSacar = p.apoderados.filter(a => r.apoderados.some(x => firmanteDe(x, [{ nombre: a.nombre_completo, dni: a.dni, cuit: a.cuit }])));
           aSacar.forEach(a => quitados.push({ apoderado: a, poder: p, revocante: r, motivo: `revocado por el poder del ${r.fecha_emision}` }));
@@ -3325,7 +3327,7 @@
         const nombrados = [...new Set(p.apoderados.filter(a => nombradoEn(a, tr)).concat(listados))];
         // Una revocatoria que solo lista a otras personas (Complif pone ahí a los revocados) y ninguna es apoderada de este poder
         // ("Los poderes otorgados a favor de Maximiliano CUNTO quedan sin efecto"): no lo toca, salvo que revoque todos los poderes.
-        const todos = /todos\s+los\s+poderes|la\s+totalidad|cualquier\s+poder|sin\s+excepci[oó]n/i.test(tr);
+        const todos = RE_TODOS_PODERES.test(tr);
         // Revocación sin apoderados leídos ni usos de firma que nombra a una persona con su DNI ("REVOCACIÓN de los poderes otorgados a
         // Diego Martín García Pettinari (DNI 24.496.713)"): es de esa persona; no anula los poderes de las demás.
         const revocaNombrados = !r.apoderados.length && !(r.usos || []).some(u => u.tipo) && /\bd\.?\s?n\.?\s?i\.?\b|\bc\.?\s?u\.?\s?i\.?\s?[lt]\b/i.test(tr) && !todos;
