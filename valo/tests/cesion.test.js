@@ -265,7 +265,9 @@ test('cesión: archivos con intereses e IVA (cuota = capital + interés + IVA): 
   const r = M.leerArchivosCesion(cuotas, creditos);
   assert.deepEqual(r.errores, []);
   assert.equal(r.totalCapital, 1000);
-  assert.equal(r.total, 1600);
+  assert.equal(r.total, 1500);
+  assert.equal(r.totalIva, 100);
+  assert.equal(r.totalConIva, 1600);
   assert.equal(r.tasaTea, 40.75);
-  assert.deepEqual(r.fechasPago.map(f => f.monto), [800, 800]);
+  assert.deepEqual(r.fechasPago.map(f => f.monto), [750, 750]);   // sin IVA
 });

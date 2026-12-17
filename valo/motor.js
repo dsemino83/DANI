@@ -6439,11 +6439,17 @@ try {
       // En los archivos con intereses e IVA (cuota = capital + interés + IVA) el capital y el importe no coinciden.
       capitalCuotas = aNumero(h[7]);
       const porFecha = new Map();
-      let sumaCapital = 0, conCapital = true;
+      let sumaCapital = 0, conCapital = true, sumaIva = 0;
+      // Archivos con IVA (la primera línea de Créditos nombra IVAINT): la cuota trae capital + interés + IVA (col. 9, 10 y 11).
+      // El IVA no es parte del valor que se cede ni de la simulación: el monto de cada fecha es el importe sin IVA.
+      const conIva = fr.length > 0 && fr[0].some(x => String(x).toUpperCase() === 'IVAINT');
       fc.slice(1).forEach(f => {
         const serial = aFechaSerial(f[5]);
-        const monto = aNumero(f[6]);
-        if (serial == null || monto == null) return;
+        const importe = aNumero(f[6]);
+        if (serial == null || importe == null) return;
+        const iva = conIva ? (aNumero(f[10]) || 0) : 0;
+        sumaIva += iva;
+        const monto = round2(importe - iva);
         porFecha.set(serial, round2((porFecha.get(serial) || 0) + monto));
         const cap = aNumero(f[8]);
         if (cap == null) conCapital = false; else sumaCapital += cap;
@@ -6453,7 +6459,8 @@ try {
       const suma = round2(res.fechasPago.reduce((x, y) => x + y.monto, 0));
       const sumaCap = conCapital ? round2(sumaCapital) : suma;
       if (capitalCuotas != null && Math.abs(sumaCap - capitalCuotas) > 0.005) res.errores.push(`El total de la cabecera de cuotas ($ ${montoAR(capitalCuotas)}) no coincide con la suma del detalle ($ ${montoAR(sumaCap)}).`);
-      res.total = suma; // lo que se cobra en las fechas de pago
+      res.total = suma; // valor que se cede en las fechas de pago, sin IVA
+      res.totalIva = round2(sumaIva); res.totalConIva = round2(suma + sumaIva);
       res.totalCapital = capitalCuotas;
     }
     if (fr.length < 2 || !/^CAP$/i.test(fr[0][0] || '') || !/^CREDITOS$/i.test(fr[1][0] || '')) res.errores.push('El archivo de créditos no tiene las cabeceras esperadas (CAP… / CREDITOS…).');
