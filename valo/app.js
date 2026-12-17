@@ -4568,14 +4568,27 @@
         ? `Vigencia <b>${fechaIsoALegible(ind.desde)}</b> al <b>${fechaIsoALegible(ind.hasta)}</b> · publicado ${fechaIsoALegible(ind.publicacion)} · ${ind.filas.toLocaleString('es-AR')} CUIT`
           + `<br><span class="sub" style="margin:0">${esc(ind.archivo || '')}${ind.cargado ? ' · cargado el ' + new Date(ind.cargado).toLocaleString('es-AR') : ''}</span>`
           + (ind.hasta && ind.hasta < hoy ? `<br><span style="color:var(--bad)">Vencido: subí el padrón del mes.</span>` : '')
+          + (almacen && almacen.padronSubir ? (ind.compartido ? `<br><span style="color:var(--ok,#1a7f37)">Compartido con todos los usuarios.</span>` : `<br><span style="color:var(--bad)">Solo en este navegador: los demás usuarios no lo ven.</span>`) : '')
         : '<span style="color:var(--bad)">Sin cargar</span>';
       return `<tr><td><b>${esc(pd.nombre)}</b><br><span class="sub" style="margin:0">${esc(pd.descripcion)}</span></td><td>${estado}</td>
         <td style="white-space:nowrap"><button class="btn chico primario" type="button" data-padron-cargar="${pd.id}">${ind ? 'Reemplazar' : 'Cargar'}</button>
+        ${ind && almacen && almacen.padronSubir && !ind.compartido ? `<button class="btn chico primario" type="button" data-padron-compartir="${pd.id}">Compartir con todos</button>` : ''}
         ${ind ? `<button class="btn chico" type="button" data-padron-quitar="${pd.id}">Quitar</button>` : ''}</td></tr>`;
     }).join('') + '</tbody></table>';
   }
   const pausaUI = () => new Promise(r => setTimeout(r, 30));
   let padronObjetivo = 'iibb';
+  // Sube a la copia compartida el padrón que ya está en este navegador. Devuelve 'ok' o 'error:<mensaje>'.
+  async function compartirPadron(id, ind) {
+    const est = $('padronEstado');
+    try {
+      est.textContent = 'Compartiendo el padrón con los demás usuarios…'; await pausaUI();
+      await almacen.padronSubir(id, await empacarPadron(ind), (i, n) => { est.textContent = `Compartiendo el padrón con los demás usuarios… parte ${i} de ${n}`; });
+      ind.compartido = await almacen.padronFecha(id);
+      try { await padronOp('readwrite', st => st.put(ind)); } catch (e) { /* sin almacenamiento */ }
+      return 'ok';
+    } catch (e) { return 'error:' + (e.message || e); }
+  }
   async function cargarPadron(id, file) {
     const est = $('padronEstado');
     try {
@@ -4599,8 +4612,7 @@
       try { await padronOp('readwrite', st => st.put(ind)); } catch (e) { guardado = false; }
       let compartido = '';
       if (almacen && almacen.padronSubir && typeof CompressionStream !== 'undefined') {
-        try { est.textContent = 'Compartiendo el padrón con los demás usuarios…'; await pausaUI(); await almacen.padronSubir(id, await empacarPadron(ind), (i, n) => { est.textContent = `Compartiendo el padrón con los demás usuarios… parte ${i} de ${n}`; }); compartido = 'ok'; ind.compartido = await almacen.padronFecha(id); try { await padronOp('readwrite', st => st.put(ind)); } catch (e) { /* sin almacenamiento */ } }
-        catch (e) { compartido = 'error:' + (e.message || e); }
+        compartido = await compartirPadron(id, ind);
       }
       renderPadrones();
       est.innerHTML = `Padrón cargado: ${ind.filas.toLocaleString('es-AR')} CUIT, vigencia ${fechaIsoALegible(ind.desde)} al ${fechaIsoALegible(ind.hasta)}${ind.omitidas ? ` (${ind.omitidas} líneas omitidas)` : ''}.`
@@ -4614,6 +4626,14 @@
   }
   $('padronesLista').addEventListener('click', async e => {
     const c = e.target.closest('[data-padron-cargar]'), q = e.target.closest('[data-padron-quitar]');
+    const sh = e.target.closest('[data-padron-compartir]');
+    if (sh && padronMem[sh.dataset.padronCompartir]) {
+      sh.disabled = true;
+      const r = await compartirPadron(sh.dataset.padronCompartir, padronMem[sh.dataset.padronCompartir]);
+      renderPadrones();
+      $('padronEstado').innerHTML = r === 'ok' ? '<b>Compartido con todos los usuarios.</b>' : `<span style="color:var(--bad)">No se pudo compartir (${esc(r.slice(6))}).</span>`;
+      return;
+    }
     if (c) { padronObjetivo = c.dataset.padronCargar; $('archivoPadron').click(); }
     if (q && window.confirm('¿Quitar el padrón cargado? El cálculo de la percepción de IIBB va a pedir la alícuota a mano hasta que cargues uno nuevo.')) {
       delete padronMem[q.dataset.padronQuitar];
