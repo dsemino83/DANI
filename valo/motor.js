@@ -3249,6 +3249,17 @@
   // opciones.ignorar: claves (claveRevocatoria) de poderes cuya revocatoria no se aplica (excepción cargada a mano, por
   // ejemplo cuando Complif marca como revocatorio un poder que no lo es).
   const claveRevocatoria = p => `${p.fecha_emision || ''}|${String(p.deed_number || '').replace(/\D/g, '')}`;
+  // Fechas (dd/mm/aaaa) de los poderes que una revocatoria enumera ("revocar los poderes otorgados: 1- con fecha 18/05/1998 …").
+  // Con tres o más fechas anteriores a la revocatoria es una lista: solo revoca los poderes de esas fechas.
+  function fechasEnumeradas(r) {
+    const t = textoPoder(r);
+    const set = new Set();
+    for (const m of t.matchAll(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/g)) {
+      const iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      if (!r.fecha_emision || iso < r.fecha_emision) set.add(iso);
+    }
+    return set.size >= 3 ? set : null;
+  }
   function aplicarRevocatorias(poderes, opciones = {}) {
     const ignorar = new Set(opciones.ignorar || []);
     // Se puede volver a correr con otras excepciones: cada poder recupera los apoderados que tenía antes de las
@@ -3279,7 +3290,21 @@
           && (!p.deed_number || new RegExp(`\\b${String(p.deed_number).replace(/\D/g, '')}\\b`).test(tRev) || /matriz/i.test(tRev))) continue;
         // Revocación estructurada de Complif ("revocations": escritura y fecha del poder revocado): si apunta a este poder, lo revoca
         // sin depender de que el texto del poder diga "revoca" (el poder que revoca y otorga a la vez no se leía como revocación).
+        const enumeradas = fechasEnumeradas(r);
+        // Una revocatoria que enumera los poderes por fecha no alcanza a un poder cuya fecha no está en la lista (aunque coincida el número de escritura).
+        if (enumeradas && !enumeradas.has(p.fecha_emision)) continue;
         const dirigida = (r.revocaciones || []).filter(x => (x.deed && x.deed === String(p.deed_number || '').replace(/\D/g, '') && (!x.fecha || !p.fecha_emision || x.fecha === p.fecha_emision)) || (!x.deed && x.fecha && x.fecha === p.fecha_emision));
+        // Revocatoria que solo lista personas (sin otorgar facultades) y no incluye a todos los apoderados de este poder:
+        // aunque Complif la marque como "poder entero", revoca solo a las personas listadas (se resuelve más abajo).
+        const soloListados = !(r.usos || []).some(u => u.tipo) && r.apoderados.length > 0 && p.apoderados.length > 0
+          && p.apoderados.some(a => !r.apoderados.some(x => firmanteDe(x, [{ nombre: a.nombre_completo, dni: a.dni, cuit: a.cuit }])))
+          && !/todos\s+los\s+poderes|la\s+totalidad|cualquier\s+poder|sin\s+excepci[oó]n/i.test(textoRevocatorio(r));
+        if (soloListados && dirigida.some(x => x.alcance === 'WHOLE_POWER' || !x.agentes.length)) {
+          const aSacar = p.apoderados.filter(a => r.apoderados.some(x => firmanteDe(x, [{ nombre: a.nombre_completo, dni: a.dni, cuit: a.cuit }])));
+          aSacar.forEach(a => quitados.push({ apoderado: a, poder: p, revocante: r, motivo: `revocado por el poder del ${r.fecha_emision}` }));
+          p.apoderados = p.apoderados.filter(a => !aSacar.includes(a));
+          continue;
+        }
         if (dirigida.length) {
           const entera = dirigida.some(x => x.alcance === 'WHOLE_POWER' || !x.agentes.length);
           if (entera) { anulados.push({ poder: p, revocante: r, motivo: `revocado por el poder del ${r.fecha_emision} (esc. ${r.deed_number || 's/n'})` }); return false; }

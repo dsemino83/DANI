@@ -1,0 +1,25 @@
+const test = require('node:test'); const assert = require('node:assert');
+const M = require('../motor.js');
+const ap = (n, d) => ({ nombre_completo: n, dni: d, grupo: null });
+const base = (o) => Object.assign({ razon_social: 'X SA', cuit_empresa: '30111111118', usos: [{ tipo: 'INDIVIDUAL', descripcion: 'firma' }], apoderados: [], revocaciones: [], alcance: {}, vencimiento: null }, o);
+test('revocatoria que solo lista personas no anula el poder entero aunque Complif diga WHOLE_POWER', () => {
+  const viejo = base({ fecha_emision: '2013-03-11', deed_number: '105', apoderados: [ap('Juan Perez', '11111111'), ap('Luis Gomez', '22222222'), ap('Carlos Andrade', '7621870')] });
+  const rev = base({ fecha_emision: '2017-11-15', deed_number: '557', usos: [{ tipo: '', descripcion: 'Revocatoria de poderes' }], alcance: { revoke: true },
+    apoderados: [ap('Carlos Andrade', '7621870')], revocaciones: [{ alcance: 'WHOLE_POWER', deed: '105', fecha: '2013-03-11', agentes: [] }] });
+  const r = M.aplicarRevocatorias([viejo, rev], { hoy: new Date('2026-01-01') });
+  assert.ok(r.vigentes.includes(viejo));
+  assert.deepStrictEqual(viejo.apoderados.map(a => a.dni), ['11111111', '22222222']);
+});
+test('revocatoria que enumera poderes por fecha no alcanza a un poder de otra fecha', () => {
+  const viejo = base({ fecha_emision: '2007-10-30', deed_number: '92', apoderados: [ap('Cristian Fiorito', '30000000')] });
+  const rev = base({ fecha_emision: '2013-06-03', deed_number: '75', alcance: { revoke: true }, apoderados: [ap('Oscar Fiorito', '4181209')],
+    usos: [{ tipo: 'INDIVIDUAL', descripcion: 'Se revocan los poderes otorgados: con fecha 18/05/1998, con fecha 11/06/1999, con fecha 21/09/2000, con fecha 23/08/2001 y el escritura N° 92 de fecha 08/07/2003' }] });
+  const r = M.aplicarRevocatorias([viejo, rev], { hoy: new Date('2026-01-01') });
+  assert.ok(r.vigentes.includes(viejo));
+});
+test('revocatoria sin lista de fechas ni personas sigue anulando los anteriores', () => {
+  const viejo = base({ fecha_emision: '2007-10-30', deed_number: '92', apoderados: [ap('A B', '30000000')] });
+  const rev = base({ fecha_emision: '2013-06-03', deed_number: '75', alcance: { revoke: true }, apoderados: [ap('C D', '4181209')], usos: [{ tipo: 'INDIVIDUAL', descripcion: 'Revoca todos los poderes anteriores' }] });
+  const r = M.aplicarRevocatorias([viejo, rev], { hoy: new Date('2026-01-01') });
+  assert.ok(!r.vigentes.includes(viejo));
+});
