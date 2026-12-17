@@ -4599,7 +4599,7 @@
       try { await padronOp('readwrite', st => st.put(ind)); } catch (e) { guardado = false; }
       let compartido = '';
       if (almacen && almacen.padronSubir && typeof CompressionStream !== 'undefined') {
-        try { est.textContent = 'Compartiendo el padrón con los demás usuarios…'; await pausaUI(); await almacen.padronSubir(id, await empacarPadron(ind)); compartido = 'ok'; ind.compartido = await almacen.padronFecha(id); try { await padronOp('readwrite', st => st.put(ind)); } catch (e) { /* sin almacenamiento */ } }
+        try { est.textContent = 'Compartiendo el padrón con los demás usuarios…'; await pausaUI(); await almacen.padronSubir(id, await empacarPadron(ind), (i, n) => { est.textContent = `Compartiendo el padrón con los demás usuarios… parte ${i} de ${n}`; }); compartido = 'ok'; ind.compartido = await almacen.padronFecha(id); try { await padronOp('readwrite', st => st.put(ind)); } catch (e) { /* sin almacenamiento */ } }
         catch (e) { compartido = 'error:' + (e.message || e); }
       }
       renderPadrones();

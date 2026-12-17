@@ -636,21 +636,61 @@
     };
     // Padrones de consulta (IIBB) compartidos: un solo archivo comprimido en el bucket privado valo-padrones, que lee todo usuario VALO.
     const padronesComp = {
-      async padronSubir(id, bytes) {
-        const { error } = await sb.storage.from('valo-padrones').upload(id + '.bin', new Blob([bytes], { type: 'application/octet-stream' }), { upsert: true, contentType: 'application/octet-stream' });
-        if (error) throw new Error(error.message || 'No se pudo compartir el padrón.');
+      // El padrón pesa decenas de MB: se sube en partes chicas (con reintentos) y al final un manifiesto <id>.bin que las nombra.
+      // Así una conexión lenta o con proxy no corta todo el envío, y la fecha del manifiesto marca cuándo quedó completo.
+      async padronSubir(id, bytes, progreso) {
+        const buck = sb.storage.from('valo-padrones'), PARTE = 4 * 1024 * 1024, n = Math.max(1, Math.ceil(bytes.length / PARTE));
+        const subir = async (nombre, blob) => {
+          let ultimo = null;
+          for (let t = 1; t <= 4; t++) {
+            try {
+              const { error } = await buck.upload(nombre, blob, { upsert: true, contentType: 'application/octet-stream' });
+              if (!error) return;
+              ultimo = error;
+            } catch (e) { ultimo = e; }
+            await new Promise(r => setTimeout(r, 800 * t));
+          }
+          throw new Error((ultimo && (ultimo.message || ultimo.error)) || 'No se pudo compartir el padrón.');
+        };
+        for (let i = 0; i < n; i++) {
+          if (progreso) progreso(i + 1, n);
+          await subir(id + '.p' + i + '.bin', new Blob([bytes.subarray(i * PARTE, (i + 1) * PARTE)], { type: 'application/octet-stream' }));
+        }
+        await subir(id + '.bin', new Blob([JSON.stringify({ partes: n, bytes: bytes.length })], { type: 'application/octet-stream' }));
+        // Partes sobrantes de una versión anterior más grande.
+        try {
+          const { data } = await buck.list('', { search: id + '.p', limit: 200 });
+          const sobran = (data || []).map(x => x.name).filter(x => { const m = new RegExp('^' + id + '\\.p(\\d+)\\.bin$').exec(x); return m && Number(m[1]) >= n; });
+          if (sobran.length) await buck.remove(sobran);
+        } catch (e) { /* no es grave */ }
       },
       async padronBajar(id) {
-        const { data, error } = await sb.storage.from('valo-padrones').download(id + '.bin');
+        const buck = sb.storage.from('valo-padrones');
+        const { data, error } = await buck.download(id + '.bin');
         if (error || !data) return null;
-        return new Uint8Array(await data.arrayBuffer());
+        const cab = new Uint8Array(await data.arrayBuffer());
+        if (cab[0] !== 0x7b) return cab; // formato anterior: el archivo comprimido entero
+        const man = JSON.parse(new TextDecoder().decode(cab));
+        const salida = new Uint8Array(man.bytes); let o = 0;
+        for (let i = 0; i < man.partes; i++) {
+          const r = await buck.download(id + '.p' + i + '.bin');
+          if (r.error || !r.data) return null;
+          const parte = new Uint8Array(await r.data.arrayBuffer());
+          salida.set(parte, o); o += parte.length;
+        }
+        return o === man.bytes ? salida : null;
       },
       async padronFecha(id) {
         const { data } = await sb.storage.from('valo-padrones').list('', { search: id + '.bin', limit: 5 });
         const f = (data || []).find(x => x.name === id + '.bin');
         return f ? (f.updated_at || f.created_at || '') : '';
       },
-      async padronBorrar(id) { await sb.storage.from('valo-padrones').remove([id + '.bin']); },
+      async padronBorrar(id) {
+        const buck = sb.storage.from('valo-padrones');
+        let nombres = [id + '.bin'];
+        try { const { data } = await buck.list('', { search: id + '.p', limit: 200 }); nombres = nombres.concat((data || []).map(x => x.name).filter(x => x.indexOf(id + '.p') === 0)); } catch (e) { /* sin listado */ }
+        await buck.remove(nombres);
+      },
     };
     return Object.assign(api, cuenta, entes, padronesComp, { proveedor: 'supabase', descargaLibre: true, email, importarDocs: db.importar });
   }
