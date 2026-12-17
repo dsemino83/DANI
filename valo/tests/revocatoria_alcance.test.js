@@ -31,3 +31,11 @@ test('"revocan todos los poderes previamente otorgados a X (DNI …)" revoca sol
   assert.ok(r.vigentes.includes(viejo));
   assert.deepStrictEqual(viejo.apoderados.map(a => a.dni), ['11111111', '22222222']);
 });
+test('el CUIT de la planilla que no contiene el DNI no se usa en el JSON', () => {
+  assert.strictEqual(M.cuitCoincideConDni('20172007288', '27435013'), false);
+  assert.strictEqual(M.cuitCoincideConDni('20274350138', '27435013'), true);
+  const p = base({ fecha_emision: '2025-08-27', deed_number: '189', usos: [{ tipo: 'INDIVIDUAL', descripcion: 'x', facultades: {} }], otorgante: { nombre_completo: 'Otro Otorgante', dni: '10192539' }, apoderados: [ap('Samuel Maria GRADIN', '27435013')] });
+  const cliente = { firmantes: [{ nombre: 'Samuel Maria GRADIN', dni: '27435013', cuit: '20172007288' }] };
+  const j = M.jsonPoder(p, cliente, {});
+  assert.strictEqual(j.apoderados[0].numero_de_identificacion, 27435013);
+});

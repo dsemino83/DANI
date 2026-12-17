@@ -3101,7 +3101,9 @@
       const personas = [['Otorgante', p.otorgante]].concat(apod.map(a => ['Apoderado', a]));
       const filaPersona = ([rol, x]) => {
         const f = rol === 'Apoderado' && firmantes ? M.firmanteDe(x, firmantes) : null;
-        const c = f && !(bast.ediciones[i].cuits || {})[x.dni] ? { cuit: String(f.cuit || '').replace(/\D/g, ''), fuente: f.fuente || 'planilla' } : cuitDe(i, x.dni);
+        const cuitPlanilla = f && !(bast.ediciones[i].cuits || {})[x.dni] ? String(f.cuit || '').replace(/\D/g, '') : '';
+        const ajeno = !!cuitPlanilla && !M.cuitCoincideConDni(cuitPlanilla, x.dni);   // CUIT de la planilla que no contiene el DNI
+        const c = f && !(bast.ediciones[i].cuits || {})[x.dni] && !ajeno ? { cuit: cuitPlanilla, fuente: f.fuente || 'planilla' } : cuitDe(i, x.dni);
         // Categoría (grupo) de la persona: la que trae el poder y la que dice la planilla del cliente (observaciones, ej. "A INDIVIDUAL").
         const gPoder = rol === 'Apoderado' ? String(x.grupo || '').replace(/^\s*(grupo|clase)\s+/i, '').trim().toUpperCase() : '';
         const gPlanilla = f && f.uso && f.uso.grupo ? f.uso.grupo : '';
@@ -3110,7 +3112,7 @@
           : `<td>${celdaGrupo(gPoder, 'Grupo que trae el poder')}</td><td>${celdaGrupo(gPlanilla, f ? 'Observaciones de la planilla: ' + (f.observacion || '') : '')}${gPoder && gPlanilla && gPoder !== gPlanilla ? ' <span class="chip warn" title="El poder y la planilla ponen letras distintas">difieren</span>' : ''}</td>`;
         return `<tr><td>${rol}</td><td>${esc(x.nombre_completo)}</td><td>${esc(x.dni)}</td>${celdasGrupo}` +
           `<td><input data-bast-cuit="${i}" data-dni="${esc(x.dni)}" value="${esc(c.cuit)}" placeholder="CUIT (11 dígitos)" inputmode="numeric" style="max-width:150px"></td>` +
-          `<td>${c.cuit ? `<span class="chip ok">${esc(c.fuente)}</span>` : '<span class="chip warn">sin CUIT: va el DNI</span>'}</td></tr>`;
+          `<td>${ajeno ? `<span class="chip bad" title="El CUIT de la planilla (${esc(cuitPlanilla)}) no contiene el DNI ${esc(x.dni)}: es de otra persona. No se usa.">CUIT de la planilla no coincide con el DNI</span> ` : ''}${c.cuit ? `<span class="chip ok">${esc(c.fuente)}</span>` : '<span class="chip warn">sin CUIT: va el DNI</span>'}</td></tr>`;
       };
       const usos = usosDe(p, ed).map((u, n) => {
         const fac = j.estructuras_de_firma[n].facultades;
