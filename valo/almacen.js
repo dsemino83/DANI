@@ -639,7 +639,7 @@
       // El padrón pesa decenas de MB: se sube en partes chicas (con reintentos) y al final un manifiesto <id>.bin que las nombra.
       // Así una conexión lenta o con proxy no corta todo el envío, y la fecha del manifiesto marca cuándo quedó completo.
       async padronSubir(id, bytes, progreso) {
-        const buck = sb.storage.from('valo-padrones'), PARTE = 4 * 1024 * 1024, n = Math.max(1, Math.ceil(bytes.length / PARTE));
+        const buck = sb.storage.from('valo-padrones'), PARTE = 1024 * 1024, n = Math.max(1, Math.ceil(bytes.length / PARTE));
         const subir = async (nombre, blob) => {
           let ultimo = null;
           for (let t = 1; t <= 4; t++) {
