@@ -634,17 +634,19 @@
         }
       },
     };
-    // Padrones de consulta (IIBB) compartidos: un solo archivo comprimido en el bucket privado valo-padrones, que lee todo usuario VALO.
+    // Padrones de consulta (IIBB) compartidos: índice comprimido en la tabla padron_partes, que lee todo usuario VALO.
     const padronesComp = {
-      // El padrón pesa decenas de MB: se sube en partes chicas (con reintentos) y al final un manifiesto <id>.bin que las nombra.
-      // Así una conexión lenta o con proxy no corta todo el envío, y la fecha del manifiesto marca cuándo quedó completo.
+      // El padrón (índice comprimido, unos pocos MB) se guarda en la tabla padron_partes como texto base64 en trozos chicos:
+      // viaja como un pedido JSON común (el envío de archivos por multipart lo cortan algunas redes). El manifiesto (orden -1) se
+      // escribe al final y su fecha marca cuándo quedó completo.
       async padronSubir(id, bytes, progreso) {
-        const buck = sb.storage.from('valo-padrones'), PARTE = 1024 * 1024, n = Math.max(1, Math.ceil(bytes.length / PARTE));
-        const subir = async (nombre, blob) => {
+        const TROZO = 96 * 1024, n = Math.max(1, Math.ceil(bytes.length / TROZO));
+        const aB64 = u8 => { let t = ''; for (let i = 0; i < u8.length; i += 8192) t += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(t); };
+        const poner = async fila => {
           let ultimo = null;
           for (let t = 1; t <= 4; t++) {
             try {
-              const { error } = await buck.upload(nombre, blob, { upsert: true, contentType: 'application/octet-stream' });
+              const { error } = await sb.from('padron_partes').upsert(Object.assign({ id, actualizado: new Date().toISOString() }, fila));
               if (!error) return;
               ultimo = error;
             } catch (e) { ultimo = e; }
@@ -654,43 +656,28 @@
         };
         for (let i = 0; i < n; i++) {
           if (progreso) progreso(i + 1, n);
-          await subir(id + '.p' + i + '.bin', new Blob([bytes.subarray(i * PARTE, (i + 1) * PARTE)], { type: 'application/octet-stream' }));
+          await poner({ orden: i, datos: aB64(bytes.subarray(i * TROZO, (i + 1) * TROZO)) });
         }
-        await subir(id + '.bin', new Blob([JSON.stringify({ partes: n, bytes: bytes.length })], { type: 'application/octet-stream' }));
+        await poner({ orden: -1, datos: JSON.stringify({ partes: n, bytes: bytes.length }) });
         // Partes sobrantes de una versión anterior más grande.
-        try {
-          const { data } = await buck.list('', { search: id + '.p', limit: 200 });
-          const sobran = (data || []).map(x => x.name).filter(x => { const m = new RegExp('^' + id + '\\.p(\\d+)\\.bin$').exec(x); return m && Number(m[1]) >= n; });
-          if (sobran.length) await buck.remove(sobran);
-        } catch (e) { /* no es grave */ }
+        try { await sb.from('padron_partes').delete().eq('id', id).gte('orden', n); } catch (e) { /* no es grave */ }
       },
       async padronBajar(id) {
-        const buck = sb.storage.from('valo-padrones');
-        const { data, error } = await buck.download(id + '.bin');
-        if (error || !data) return null;
-        const cab = new Uint8Array(await data.arrayBuffer());
-        if (cab[0] !== 0x7b) return cab; // formato anterior: el archivo comprimido entero
-        const man = JSON.parse(new TextDecoder().decode(cab));
-        const salida = new Uint8Array(man.bytes); let o = 0;
-        for (let i = 0; i < man.partes; i++) {
-          const r = await buck.download(id + '.p' + i + '.bin');
-          if (r.error || !r.data) return null;
-          const parte = new Uint8Array(await r.data.arrayBuffer());
-          salida.set(parte, o); o += parte.length;
+        const { data: m, error } = await sb.from('padron_partes').select('datos').eq('id', id).eq('orden', -1).maybeSingle();
+        if (error || !m) return null;
+        const man = JSON.parse(m.datos), salida = new Uint8Array(man.bytes); let o = 0;
+        for (let d = 0; d < man.partes; d += 20) {
+          const { data, error: e2 } = await sb.from('padron_partes').select('orden,datos').eq('id', id).gte('orden', d).lt('orden', Math.min(d + 20, man.partes)).order('orden');
+          if (e2 || !data || data.length !== Math.min(20, man.partes - d)) return null;
+          for (const f of data) { const t = atob(f.datos); for (let i = 0; i < t.length; i++) salida[o++] = t.charCodeAt(i); }
         }
         return o === man.bytes ? salida : null;
       },
       async padronFecha(id) {
-        const { data } = await sb.storage.from('valo-padrones').list('', { search: id + '.bin', limit: 5 });
-        const f = (data || []).find(x => x.name === id + '.bin');
-        return f ? (f.updated_at || f.created_at || '') : '';
+        const { data } = await sb.from('padron_partes').select('actualizado').eq('id', id).eq('orden', -1).maybeSingle();
+        return data ? data.actualizado || '' : '';
       },
-      async padronBorrar(id) {
-        const buck = sb.storage.from('valo-padrones');
-        let nombres = [id + '.bin'];
-        try { const { data } = await buck.list('', { search: id + '.p', limit: 200 }); nombres = nombres.concat((data || []).map(x => x.name).filter(x => x.indexOf(id + '.p') === 0)); } catch (e) { /* sin listado */ }
-        await buck.remove(nombres);
-      },
+      async padronBorrar(id) { await sb.from('padron_partes').delete().eq('id', id); },
     };
     return Object.assign(api, cuenta, entes, padronesComp, { proveedor: 'supabase', descargaLibre: true, email, importarDocs: db.importar });
   }
