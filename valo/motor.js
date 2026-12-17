@@ -6398,35 +6398,46 @@ try {
 
   // Lee los archivos de cesión ya generados (Cuotas y Créditos, CSV): totales, tasa, secuencia y las fechas de cobro con su monto.
   function leerArchivosCesion(textoCuotas, textoCreditos) {
-    const filas = t => String(t || '').replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim() !== '').map(l => l.split(','));
+    const filas = t => String(t || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() !== '').map(l => l.split(',').map(x => x.trim()));
     const res = { errores: [], fechasPago: [], total: null, tasa: null, secuencia: null, lote: null, cantidadCuotas: 0, cantidadCreditos: 0, cedente: '', negocio: '' };
     const fc = filas(textoCuotas), fr = filas(textoCreditos);
+    let capitalCuotas = null;
     if (!fc.length || !/^CUOTAS$/i.test(fc[0][0] || '')) res.errores.push('El archivo de cuotas no empieza con la cabecera CUOTAS.');
     else {
       const h = fc[0];
       res.secuencia = Number(h[3]) || null; res.cedente = h[6] || ''; res.negocio = h[5] || '';
-      res.total = aNumero(h[7]);
+      // El total de la cabecera es el capital; el detalle trae el importe de cada cuota (col. 7) y su capital (col. 9).
+      // En los archivos con intereses e IVA (cuota = capital + interés + IVA) el capital y el importe no coinciden.
+      capitalCuotas = aNumero(h[7]);
       const porFecha = new Map();
+      let sumaCapital = 0, conCapital = true;
       fc.slice(1).forEach(f => {
         const serial = aFechaSerial(f[5]);
         const monto = aNumero(f[6]);
         if (serial == null || monto == null) return;
         porFecha.set(serial, round2((porFecha.get(serial) || 0) + monto));
+        const cap = aNumero(f[8]);
+        if (cap == null) conCapital = false; else sumaCapital += cap;
       });
       res.cantidadCuotas = fc.length - 1;
       res.fechasPago = [...porFecha.entries()].sort((a, b) => a[0] - b[0]).map(([serial, monto]) => ({ serial, monto }));
       const suma = round2(res.fechasPago.reduce((x, y) => x + y.monto, 0));
-      if (res.total != null && Math.abs(suma - res.total) > 0.005) res.errores.push(`El total de la cabecera de cuotas ($ ${montoAR(res.total)}) no coincide con la suma del detalle ($ ${montoAR(suma)}).`);
-      if (res.total == null) res.total = suma;
+      const sumaCap = conCapital ? round2(sumaCapital) : suma;
+      if (capitalCuotas != null && Math.abs(sumaCap - capitalCuotas) > 0.005) res.errores.push(`El total de la cabecera de cuotas ($ ${montoAR(capitalCuotas)}) no coincide con la suma del detalle ($ ${montoAR(sumaCap)}).`);
+      res.total = suma; // lo que se cobra en las fechas de pago
+      res.totalCapital = capitalCuotas;
     }
     if (fr.length < 2 || !/^CAP$/i.test(fr[0][0] || '') || !/^CREDITOS$/i.test(fr[1][0] || '')) res.errores.push('El archivo de créditos no tiene las cabeceras esperadas (CAP… / CREDITOS…).');
     else {
       const h = fr[1];
       res.cantidadCreditos = Number(h[3]) || 0; res.lote = Number(h[6]);
-      res.tasaTea = aNumero(h[11]);
+      // La primera línea nombra los totales de la cabecera, que empiezan en la columna 11 (CAP, TD, CAPADESC, INTADESC…; con IVA: CAP, INTADEV, IVAINT, CAPADESC, INTADESC, TD).
+      const col = nombre => { const i = fr[0].findIndex(x => String(x).toUpperCase() === nombre); return i < 0 ? -1 : 10 + i; };
+      const iTd = col('TD'), iCap = col('CAP');
+      res.tasaTea = aNumero(h[iTd >= 0 ? iTd : 11]);
       res.tasa = res.tasaTea == null ? null : teaATna(res.tasaTea); // el archivo lleva la TEA; la carta habla de TNA
-      const tc = aNumero(h[10]);
-      if (res.total != null && tc != null && Math.abs(tc - res.total) > 0.005) res.errores.push(`El total de créditos ($ ${montoAR(tc)}) no coincide con el de cuotas ($ ${montoAR(res.total)}).`);
+      const tc = aNumero(h[iCap >= 0 ? iCap : 10]);
+      if (capitalCuotas != null && tc != null && Math.abs(tc - capitalCuotas) > 0.005) res.errores.push(`El total de créditos ($ ${montoAR(tc)}) no coincide con el de cuotas ($ ${montoAR(capitalCuotas)}).`);
       if (res.secuencia == null) res.secuencia = Number(h[5]) || null;
     }
     return res;

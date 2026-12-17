@@ -256,3 +256,16 @@ test('archivo .cmd de verificación NO COBIS: solo consulta, trae las filas y de
   const r = M.compararOperacionesApi([{ cliente: 1, saldo: 10 }], [{ cliente: 1, http: 200, operaciones: { numeroOperacion: 5, tipoCredito: 'CCASR', saldoCapital: 10 } }], 'CCASR');
   assert.equal(r[0].estado, 'ok');
 });
+
+test('cesión: archivos con intereses e IVA (cuota = capital + interés + IVA): el total de la cabecera es el capital y la tasa va en la columna TD', () => {
+  const cuotas = 'CUOTAS,ALTA,2,1,198,6129,30691399768,1000.00,500.00,100.00,1400.00,300.00\n' +
+    '1,7,20111111112,1,1,2027/01/25,800.00,0.97,500.00,250.00,50.00,700.00,150.00\n' +
+    '1,7,20111111112,1,2,2027/02/25,800.00,0.94,500.00,250.00,50.00,700.00,150.00\n';
+  const creditos = 'CAP,INTADEV,IVAINT,CAPADESC,INTADESC,TD\r\nCREDITOS,ALTA,1,1,202612,1,1,198,6129,30691399768,1000.00,500.00,100.00,1400.00,300.00,40.75\r\n1,7,20111111112,PEPE,1000.00,2,0,0,800.00,191026,250127,250127,2,1600.00,1,1000.00,1400.00,300.00\r\n';
+  const r = M.leerArchivosCesion(cuotas, creditos);
+  assert.deepEqual(r.errores, []);
+  assert.equal(r.totalCapital, 1000);
+  assert.equal(r.total, 1600);
+  assert.equal(r.tasaTea, 40.75);
+  assert.deepEqual(r.fechasPago.map(f => f.monto), [800, 800]);
+});
