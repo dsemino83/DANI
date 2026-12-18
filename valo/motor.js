@@ -2173,8 +2173,10 @@
     const soloCuit = !!(opciones && opciones.soloCuit);
     // Un documento que Complif tiene "rechazado" (una persona lo revisó y no vale: escaneo incompleto, subido de nuevo, etc.) no se toma:
     // ni como poder, ni como acta, ni como revocatoria. Los pendientes y los aprobados sí. Se cuentan para avisarlo.
-    const rechazados = (docs || []).filter(d => d && d.status === 'REJECTED');
-    if (rechazados.length) docs = docs.filter(d => !(d && d.status === 'REJECTED'));
+    // (Los rechazados sí sirven para reconocer a la empresa —CUIT y vínculos—: un poder subido de nuevo puede no traer el CUIT.)
+    const todosDocs = docs || [];
+    const rechazados = todosDocs.filter(d => d && d.status === 'REJECTED');
+    docs = todosDocs.filter(d => !(d && d.status === 'REJECTED'));
     const c = complifNumero(cuit);
     // Sin razón social: la del primer documento que coincide por CUIT (así entran las actas, que no traen CUIT).
     if (!nombre && c.length === 11) {
@@ -2199,7 +2201,7 @@
     const rels = doc => (Array.isArray(doc.relations) ? doc.relations : []).filter(x => x && typeof x === 'object');
     const relDeEmpresa = x => !!(n && x.name && mismaRazon(x.name));
     const idsEmpresa = new Set();
-    (docs || []).forEach(doc => {
+    todosDocs.forEach(doc => {
       const p0 = leidoDe(doc);
       // soloCuit (el Excel de una empresa con la razón social de otra): por nombre solo si el documento no es de otro CUIT.
       const otroCuit = x => soloCuit && c.length === 11 && complifNumero(x && x.cuit_empresa).length === 11 && complifNumero(x.cuit_empresa) !== c;

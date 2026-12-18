@@ -69,3 +69,13 @@ test('un documento rechazado en Complif no se toma: vale el que se subió de nue
   assert.strictEqual(r.poderes.length, 1);
   assert.strictEqual(r.poderes[0].apoderados[0].grupo, 'D');
 });
+test('el poder subido de nuevo sin CUIT se reconoce por el vínculo del rechazado que sí lo traía', () => {
+  const doc = (id, status, cuit) => ({ type: 'Poder Complejo', status, ocr_status: 'SUCCESS', id_document: id, relations: [{ id: 'e1', name: 'OTRO NOMBRE DE LA EMPRESA', type: 'people' }],
+    ocr_data_responses: { otorgante: { nombre_completo: 'Pedro Presi', numero_de_identificacion: 10000001 }, apoderados: [{ grupo: 'D', nombre_completo: 'Juan Perez', numero_de_identificacion: 11111111 }],
+      deed_number: '83', cuit_empresa: cuit, razon_social: 'RAZON DISTINTA SA', fecha_emision: '2020-05-05', power_attorney_type: 'Poder Especial',
+      estructuras_de_firma: [{ facultades: { firmar_cheques: true }, tipo_de_firma: 'INDIVIDUAL', firma_conjunta: false, firma_individual: true, estructura_de_firma: 'Firma individual', limitaciones: null }],
+      power_attorney_scope: { new: true, revoke: false, complementary: false } } });
+  const r = M.complifDeEmpresa([doc('a', 'REJECTED', '30111111118'), doc('b', 'PENDING', null)], '30111111118', 'EMPRESA UNO SA');
+  assert.strictEqual(r.poderes.length, 1);
+  assert.strictEqual(r.poderes[0].complif.id, 'b');
+});
