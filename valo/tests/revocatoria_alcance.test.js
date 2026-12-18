@@ -58,3 +58,14 @@ test('vicepresidente del resumen confirmado por el acta: se toma como apoderado 
   const c2 = { cliente: 'X SA', cuit: '30531490866', firmantes: [Object.assign(f('AGUSTIN LUIS TRUCCO'), { observacion: 'B INDISTINTA' })] };
   assert.strictEqual(M.poderesFirmantesD(c2, [], [acta]).length, 0);
 });
+test('un documento rechazado en Complif no se toma: vale el que se subió de nuevo', () => {
+  const doc = (id, status, grupo) => ({ type: 'Poder Complejo', status, ocr_status: 'SUCCESS', id_document: id, relations: [{ id: 'e1', name: 'EMPRESA UNO SA', type: 'people' }],
+    ocr_data_responses: { otorgante: { nombre_completo: 'Pedro Presi', numero_de_identificacion: 10000001 }, apoderados: [{ grupo, nombre_completo: 'Juan Perez', numero_de_identificacion: 11111111 }],
+      deed_number: '83', razon_social: 'EMPRESA UNO SA', fecha_emision: '2020-05-05', power_attorney_type: 'Poder Especial',
+      estructuras_de_firma: [{ facultades: { firmar_cheques: true }, tipo_de_firma: 'INDIVIDUAL', firma_conjunta: false, firma_individual: true, estructura_de_firma: 'Firma individual', limitaciones: null }],
+      power_attorney_scope: { new: true, revoke: false, complementary: false } } });
+  const r = M.complifDeEmpresa([doc('a', 'REJECTED', 'C'), doc('b', 'PENDING', 'D')], '', 'EMPRESA UNO SA');
+  assert.strictEqual(r.rechazados, 1);
+  assert.strictEqual(r.poderes.length, 1);
+  assert.strictEqual(r.poderes[0].apoderados[0].grupo, 'D');
+});

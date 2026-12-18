@@ -2171,6 +2171,10 @@
   const leidoDe = doc => { if (!LEIDO_DOC.has(doc)) LEIDO_DOC.set(doc, complifEsActa(doc) ? actaDesdeComplif(doc) : poderDesdeComplif(doc)); return LEIDO_DOC.get(doc); };
   function complifDeEmpresa(docs, cuit, nombre, opciones) {
     const soloCuit = !!(opciones && opciones.soloCuit);
+    // Un documento que Complif tiene "rechazado" (una persona lo revisó y no vale: escaneo incompleto, subido de nuevo, etc.) no se toma:
+    // ni como poder, ni como acta, ni como revocatoria. Los pendientes y los aprobados sí. Se cuentan para avisarlo.
+    const rechazados = (docs || []).filter(d => d && d.status === 'REJECTED');
+    if (rechazados.length) docs = docs.filter(d => !(d && d.status === 'REJECTED'));
     const c = complifNumero(cuit);
     // Sin razón social: la del primer documento que coincide por CUIT (así entran las actas, que no traen CUIT).
     if (!nombre && c.length === 11) {
@@ -2231,7 +2235,7 @@
     unicos.forEach(p => poderes.push(p));
     poderes.sort((a, b) => String(a.fecha_emision || '').localeCompare(String(b.fecha_emision || '')));
     actas.sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
-    return { poderes, actas };
+    return { poderes, actas, rechazados: rechazados.length };
   }
 
   // Control firmante por firmante: el uso de firma del resumen (Excel) contra lo que dan los poderes (JSON único).

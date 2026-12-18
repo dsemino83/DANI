@@ -94,6 +94,8 @@ Cada una salió de un caso real. Si aparece otra parecida, sumá acá el patrón
 
 17. **Una persona con dos esquemas en poderes distintos (A en uno, B en otro).** El JSON único le deja el grupo del poder más reciente y guarda los otros en `otrosGrupos`; el control acepta la letra del resumen si coincide con cualquiera ("A (y B en otro poder)"). Si da DIF en Grupo, no es que el motor tome un solo esquema: el poder con la otra letra está **anulado** por una revocatoria (`revoke: true`) que lista a la persona. Antes de tocar código, mirá qué revocatoria lo saca y si de verdad lo revoca (una "Revocatoria de poderes" de Complif puede ser en realidad un poder nuevo con las mismas facultades). Si el poder anulado sigue vigente, se carga la excepción de revocatoria de la pantalla; si lo reemplaza, el resumen está mal.
 
+18. **Documentos rechazados en Complif.** Un documento con `status: REJECTED` (escaneo incompleto, subido de nuevo, no vale) no se toma: `complifDeEmpresa` lo saca antes de armar poderes, actas y revocatorias, y devuelve cuántos sacó (`rechazados`) para avisarlo cuando la empresa queda sin poderes. Antes de esto, un rechazado con otra letra de grupo o una revocatoria rechazada generaba diferencias falsas. Pendientes y aprobados sí valen. Medido sobre 109 empresas del volcado: cambian 9 (los rechazados eran poderes o revocatorias reales de esas empresas).
+
 ## Antes de cambiar el control: medir en todas las empresas
 
 El control se usa en el chequeo masivo, así que un cambio puede mover resultados de otras empresas. Con `medir.js` (todos los Excel de una carpeta contra los documentos de Complif, como el chequeo masivo):

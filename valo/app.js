@@ -2690,7 +2690,8 @@
     }
     fila.poderes = rv.vigentes.length;
     const motivoSin = rv.anulados.length ? `Los ${rv.anulados.length} poderes de Complif quedaron anulados (${rv.anulados.every(a => a.vencido) ? 'vencidos' : rv.anulados.some(a => a.vencido) ? 'revocatorias o vencidos' : 'revocatorias'})` : r.actas.length ? 'Solo hay actas de designación en Complif' : 'Sin poderes en Complif';
-    if (!poderes.length) { fila.estado = 'sinpod'; fila.error = motivoSin; return fila; }
+    const motivoSin2 = motivoSin + (r.rechazados ? ` (hay ${r.rechazados} documento${r.rechazados > 1 ? 's rechazados' : ' rechazado'} en Complif, que no se toman)` : '');
+    if (!poderes.length) { fila.estado = 'sinpod'; fila.error = motivoSin2; return fila; }
     const jsons = poderes.map(p => M.jsonPoder(p, cliente, { deed_number: p.deed_number || '', board_resolution_power_attorney: p.board_resolution_power_attorney || '',
       power_attorney_type: p.power_attorney_type || 'Poder Especial para Operaciones Bancarias' }));
     const sinPoder = M.firmantesSinPoder(poderes, cliente.firmantes).filter(f => !f.revocado).map(f => Object.assign({}, f, { onboarding: M.datosOnboarding(f, r.actas) }));
