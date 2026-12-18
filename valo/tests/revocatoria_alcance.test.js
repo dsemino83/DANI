@@ -46,3 +46,15 @@ test('no se sugiere "¿Será…?" entre dos personas con CUIT válido y distinto
   assert.ok(filas.length);
   assert.ok(!/¿Será/.test(JSON.stringify(filas)));
 });
+test('vicepresidente del resumen confirmado por el acta: se toma como apoderado con las facultades del presidente', () => {
+  const acta = { razon_social: 'X SA', fecha: '2024-03-18', autoridades: [{ nombre_completo: 'Pedro PRESI', dni: '10000001', rol: 'Presidente' }, { nombre_completo: 'Agustín Luis TRUCCO', dni: '28749074', rol: 'Vicepresidente' }] };
+  const f = nombre => ({ nombre, cuit: '', dni: nombre.includes('TRUCCO') ? '28749074' : '', observacion: nombre.includes('TRUCCO') ? 'B INDISTINTA (VICEPRESIDENTE)' : '', uso: { grupo: 'B', tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: 'B INDISTINTA' } });
+  const cliente = { cliente: 'X SA', cuit: '30531490866', firmantes: [f('AGUSTIN LUIS TRUCCO')] };
+  const r = M.poderesFirmantesD(cliente, [], [acta]);
+  assert.strictEqual(r.length, 1);
+  assert.strictEqual(r[0].usos[0].tipo, 'INDIVIDUAL');
+  assert.match(cliente.firmantes[0].presidentePorActa.rol, /Vicepresidente/i);
+  // sin la marca de vicepresidente en el resumen no se toma
+  const c2 = { cliente: 'X SA', cuit: '30531490866', firmantes: [Object.assign(f('AGUSTIN LUIS TRUCCO'), { observacion: 'B INDISTINTA' })] };
+  assert.strictEqual(M.poderesFirmantesD(c2, [], [acta]).length, 0);
+});

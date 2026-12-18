@@ -1564,8 +1564,23 @@
     const id = (j.apoderados[i] || {}).numero_de_identificacion;
     return j.estructuras_de_firma.some(e => (e.apoderados || []).includes(id));
   }
+  // Vicepresidente de la última acta de cada empresa (sin suplentes).
+  function vicepresidentesDeActas(actas) {
+    const l = [].concat(actas || []).filter(a => a && a.autoridades).sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+    const vistas = new Set(), out = [];
+    for (const a of l) {
+      const k = razonClave(a.razon_social || '');
+      if (vistas.has(k)) continue;
+      const v = a.autoridades.filter(x => /\bvice\s*-?\s*president[ea]\b/.test(normalizar(x.rol)) && !/suplente/.test(normalizar(x.rol)));
+      if (v.length) { vistas.add(k); out.push(...v); }
+    }
+    return out;
+  }
   function poderesFirmantesD(cliente, poderes, actas) {
-    const pres = presidentesDeActas(actas);
+    // El vicepresidente tiene las facultades del presidente cuando el estatuto da la representación y la firma social a ambos en forma
+    // indistinta (revisión legal). Se toma como presidente solo si el resumen lo pone como vicepresidente y el acta lo confirma.
+    const firmantesVp = ((cliente && cliente.firmantes) || []).filter(f => /\bvice\s*-?\s*president[ea]\b/i.test(f.observacion || ''));
+    const pres = presidentesDeActas(actas).concat(vicepresidentesDeActas(actas).filter(v => firmantesVp.some(f => presidenteSinDudas(v, f, cliente.firmantes))));
     ((cliente && cliente.firmantes) || []).forEach(f => { delete f.presidentePorActa; });
     const aIndividual = (poderes || []).some(p => p.apoderados.some(a => letraGrupo(a.grupo) === 'A') && (p.usos || []).some(u => /INDIVIDUAL|INDISTINTA/.test(u.tipo || '')));
     // Presidente de la última acta que el resumen pone con firma INDIVIDUAL y cuyos poderes solo le dan firma conjunta: la
