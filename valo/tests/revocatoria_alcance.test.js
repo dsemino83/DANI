@@ -39,3 +39,10 @@ test('el CUIT de la planilla que no contiene el DNI no se usa en el JSON', () =>
   const j = M.jsonPoder(p, cliente, {});
   assert.strictEqual(j.apoderados[0].numero_de_identificacion, 27435013);
 });
+test('no se sugiere "¿Será…?" entre dos personas con CUIT válido y distinto que comparten nombre de pila y apellido', () => {
+  const ap2 = [{ nombre_completo: 'Luis Domingo TRUCCO', numero_de_identificacion: 20003998704, grupos: ['A'] }];
+  const unico = { cuit_empresa: '30531490866', razon_social: 'X', apoderados: ap2, estructuras_de_firma: [{ tipo_de_firma: 'INDIVIDUAL', apoderados: [20003998704], facultades: {} }] };
+  const filas = M.controlResumen(unico, { firmantes: [{ nombre: 'AGUSTIN LUIS TRUCCO', cuit: '20-28749074-8', dni: '28749074', uso: { grupo: 'B', tipo: 'INDIVIDUAL', tipos: ['INDIVIDUAL'], combinaciones: [], texto: 'B INDISTINTA', limite: null } }] }, [], {});
+  assert.ok(filas.length);
+  assert.ok(!/¿Será/.test(JSON.stringify(filas)));
+});

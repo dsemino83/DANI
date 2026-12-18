@@ -2261,7 +2261,12 @@
     const pal = t => new Set(normalizar(t).split(' ').filter(w => w.length > 1));
     const mias = pal(f.nombre);
     let mejor = null, mejorN = 0;
+    // Si los dos tienen un CUIT/CUIL válido y distinto, y cada uno tiene palabras propias ("Agustín Luis TRUCCO" / "Luis Domingo TRUCCO"),
+    // son personas distintas que comparten nombre de pila y apellido: no se sugiere. Con documento dudoso o faltante sí.
+    const propias = (x, y) => { const py = palabrasNombre(y); return palabrasNombre(x).filter(w => !py.some(v => casiIgual(w, v))); };
     (apoderados || []).forEach(a => {
+      const cf = String(f.cuit || '').replace(/\D/g, ''), ca = String(a.numero_de_identificacion != null ? a.numero_de_identificacion : a.dni || '').replace(/\D/g, '');
+      if (cf !== ca && cuitValido(cf) && cuitValido(ca) && propias(f.nombre, a.nombre_completo).length && propias(a.nombre_completo, f.nombre).length) return;
       const comunes = [...pal(a.nombre_completo)].filter(w => mias.has(w)).length;
       if (comunes > mejorN) { mejor = a; mejorN = comunes; }
     });
