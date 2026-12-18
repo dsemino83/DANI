@@ -2508,6 +2508,8 @@
     try {
       const hojasCli = await leerHojas(f);
       bast.cliente = M.leerClienteBastanteo(hojasCli);
+      // Planilla sin razón social: la del nombre del archivo ("LABORATORIOS_BAGO_S.A..xlsx"). Los poderes sin CUIT en el OCR se encuentran por nombre.
+      if (!bast.cliente.cliente) bast.cliente.cliente = f.name.replace(/\.xlsx?$/i, '').replace(/_+/g, ' ').replace(/\.+$/, '.').replace(/\s+/g, ' ').trim();
       // Tipo de cambio de la planilla (si lo trae): se usa para los topes en dólares y pesos.
       bast.cliente.tc = M.tcDePlanilla(hojasCli);
       if (bast.cliente.tc) {
