@@ -5170,19 +5170,36 @@
     let iBanco = 3, iImporte = 7, iFecha = 5;
     const enc = (filas || []).slice(0, 6).find(f => (f || []).some(c => /^banco$/i.test(String(c || '').trim())) && (f || []).some(c => /importe actual/i.test(String(c || ''))));
     if (enc) { iBanco = enc.findIndex(c => /^banco$/i.test(String(c || '').trim())); iImporte = enc.findIndex(c => /importe actual/i.test(String(c || ''))); }
+    // Día de una celda (fecha de Excel, número de serie o texto dd/mm/aaaa) como 'aaaa-mm-dd'; '' si no es una fecha.
+    const diaDe = v => {
+      if (v instanceof Date) return isNaN(v) ? '' : v.getFullYear() + '-' + ceros(v.getMonth() + 1, 2) + '-' + ceros(v.getDate(), 2);
+      if (typeof v === 'number') return v > 20000 && v < 80000 ? new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10) : '';
+      const m = String(v == null ? '' : v).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      return m ? m[3] + '-' + ceros(+m[2], 2) + '-' + ceros(+m[1], 2) : '';
+    };
+    // Columna "Compra" con la fecha de compra (hay otra "Compra" con la tasa: vale la que trae fechas).
+    let iCompra = -1;
+    if (enc) {
+      const iF = enc.findIndex(c => /^fecha$/i.test(String(c || '').trim()));
+      if (iF >= 0) iFecha = iF;
+      const prim = (filas || []).find(f => f && String(f[0] || '').trim().toUpperCase() === String(fondo).toUpperCase());
+      iCompra = prim ? enc.findIndex((c, i) => /compra/i.test(String(c || '')) && diaDe(prim[i])) : -1;
+    }
     const porBanco = new Map();
-    let total = 0, cheques = 0, fecha = null;
+    let total = 0, cheques = 0, fecha = null, excluidos = 0;
     (filas || []).forEach(f => {
       if (!f || String(f[0] || '').trim().toUpperCase() !== String(fondo).toUpperCase()) return;
       const v = num(f[iImporte]);
       if (!isFinite(v)) return;
+      // Fecha igual a la fecha de compra: el cheque se compró el mismo día del reporte; no entra.
+      if (iCompra >= 0 && diaDe(f[iFecha]) && diaDe(f[iFecha]) === diaDe(f[iCompra])) { excluidos++; return; }
       const banco = String(f[iBanco] || '').trim();
       porBanco.set(banco, (porBanco.get(banco) || 0) + v);
       total += v; cheques++;
       if (!fecha && f[iFecha] != null && f[iFecha] !== '') fecha = f[iFecha];
     });
     const grupos = [...porBanco].map(([banco, monto]) => ({ banco, monto, porcentaje: total ? monto / total : 0 })).sort((a, b) => b.monto - a.monto);
-    return { grupos, total, cheques, fecha, fondo };
+    return { grupos, total, cheques, fecha, fondo, excluidos };
   }
   // Arma la solapa DG y el TXT. base = saldo de la cuenta 121049010. cfg = { dg, bancos, tipoCredito }.
   function armarNoCobisFcic(rep, base, fechas, cfg = FCIC_MELI_INICIAL) {

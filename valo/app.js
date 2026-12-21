@@ -5108,6 +5108,7 @@
       const fr = rep.fecha instanceof Date ? rep.fecha : (m => m ? new Date(+m[3], +m[2] - 1, +m[1]) : null)(String(rep.fecha || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/));
       if (fr && !isNaN(fr) && isoDe(fr) !== $('fcicConcesion').value) setTimeout(() => fcicSetConcesion(fr), 0);
       $('fcicReporte').innerHTML = aviso('ok', `<b>${esc(f.name)}</b>: ${fmtEntero(rep.cheques)} cheques del fondo ${esc(rep.fondo)} · ${rep.grupos.length} bancos · importe actual total $ ${fmtMonto(rep.total)}`
+        + (rep.excluidos ? ` · <b>${fmtEntero(rep.excluidos)} excluidos</b> (fecha igual a la fecha de compra)` : '')
         + (rep.fecha ? ` · fecha del reporte ${esc(rep.fecha instanceof Date ? fBarra(rep.fecha) : String(rep.fecha))}` : ''));
     } catch (err) {
       fcic.rep = null;
