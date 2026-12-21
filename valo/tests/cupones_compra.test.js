@@ -18,3 +18,11 @@ test('cupones: sin columna de fecha de compra no se excluye nada', () => {
   const r = M.leerReporteCupones(filas, 'MELIFCIC');
   assert.strictEqual(r.cheques, 1); assert.strictEqual(r.excluidos, 0);
 });
+test('cupones: encabezado de dos filas (Compra / Fecha Concertación)', () => {
+  const filas = [['Reporte', null], ['Fondo', 'Moneda', 'Cheque', 'Cheque', 'Cheque', 'Fecha', 'Moneda Cheque', 'Moneda Cheque', 'Compra', 'Compra', 'Tasa'],
+    ['Nombre', 'Descripción', 'Descripción', 'Banco', 'Fecha de Vencimiento', null, 'Importe Nominal', 'Importe Actual', 'Fecha Concertación', 'Tasa de Descuento', null],
+    ['MELIFCIC', 'Pesos', 'X', 'BANCO A', '15/12/2026', '01/12/2026', 100, 90, '01/12/2026', 30.1, 30.1],
+    ['MELIFCIC', 'Pesos', 'Y', 'BANCO A', '15/12/2026', '01/12/2026', 200, 180, '12/06/2026', 30.1, 30.1]];
+  const r = M.leerReporteCupones(filas, 'MELIFCIC');
+  assert.strictEqual(r.excluidos, 1); assert.strictEqual(r.total, 180);
+});

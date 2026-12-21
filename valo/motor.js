@@ -5183,7 +5183,10 @@
       const iF = enc.findIndex(c => /^fecha$/i.test(String(c || '').trim()));
       if (iF >= 0) iFecha = iF;
       const prim = (filas || []).find(f => f && String(f[0] || '').trim().toUpperCase() === String(fondo).toUpperCase());
-      iCompra = prim ? enc.findIndex((c, i) => /compra/i.test(String(c || '')) && diaDe(prim[i])) : -1;
+      // El encabezado puede ser de dos filas ("Compra" arriba y "Fecha Concertación" abajo): se juntan las filas anteriores a los datos.
+      const iPrim = (filas || []).indexOf(prim);
+      const cab = i => (filas || []).slice(Math.max(0, iPrim - 4), Math.max(0, iPrim)).map(f => String((f || [])[i] || '')).join(' ');
+      iCompra = prim ? enc.findIndex((c, i) => /compra|concertaci/i.test(cab(i)) && diaDe(prim[i])) : -1;
     }
     const porBanco = new Map();
     let total = 0, cheques = 0, fecha = null, excluidos = 0;
