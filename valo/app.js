@@ -4695,6 +4695,12 @@
       modelo: $('cModelo').value, fechaOferta: $('cFechaOferta').value, emisores: $('cEmisores').value.trim(), revolving: $('cRevolving').value, cbu: $('cCbu').value, firmantes: $('cFirmantes').value,
       total: d.total, tasa: numeroDeCampo($('cTasa').value), contraprestacion: numeroDeCampo($('cContra').value), fechasPago: d.fechasPago, banco: $('cBanco').value.trim(), domicilioBanco: $('cDomicilio').value.trim() };
   }
+  // Tipo y alícuota de sellos elegidos en pantalla (por defecto operacional 1,2%).
+  function opcionesSellos() {
+    const p = numeroDeCampo($('cSellosPct').value);
+    const pct = p == null || !isFinite(p) ? 0.012 : p / 100;
+    return { sellosTipo: $('cSellos').value === 'instrumental' ? 'instrumental' : 'operacional', sellosPct: pct, sellosTna: pct };
+  }
   // Excel con el cálculo del desembolso (mismo esquema que "VA Precio Cesión"): fórmulas vivas, se puede retocar tasa y fecha.
   function libroDesembolso(fechasPago, o) {
     const liq = M.aFechaSerial(o.liquidacion), tna = Number(o.tasa) / 100;
@@ -4705,30 +4711,34 @@
     const r2 = x => Math.round(x * 100 + 1e-7) / 100;
     const tea = Math.round((Math.pow(1 + tna * 30 / 365, 365 / 30) - 1) * 10000) / 10000;
     const M2 = '#,##0.00', FE = 'dd/mm/yyyy';
+    const instr = o.sellosTipo === 'instrumental';
     txt('G', 1, 'Liquidación'); num('H', 1, liq, FE); num('K', 1, liq, FE, '+H1');
     txt('G', 2, 'TEA'); num('H', 2, tea, '0.00%', 'ROUND((1+(H3*30/365))^(365/30)-1,4)');
-    txt('J', 2, 'TNA sellos'); num('K', 2, o.sellosTna, '0.00%');
+    if (!instr) { txt('J', 2, 'TNA sellos'); num('K', 2, o.sellosTna, '0.00%'); }
     txt('A', 3, 'Vto'); txt('B', 3, 'Importe (cuota)'); txt('D', 3, 'IMPORTE'); txt('E', 3, 'VTO CUOTA');
-    txt('G', 3, 'TNA'); num('H', 3, tna, '0.00%'); txt('J', 3, 'VALOR CESIÓN (sellos)'); txt('K', 3, 'SELLOS');
+    txt('G', 3, 'TNA'); num('H', 3, tna, '0.00%');
+    if (!instr) { txt('J', 3, 'VALOR CESIÓN (sellos)'); txt('K', 3, 'SELLOS'); }
     let sB = 0, sG = 0, sH = 0, sJ = 0, sK = 0;
     fechasPago.forEach((x, i) => {
       const r = ini + i, vto = M.aFechaSerial(x.serial != null ? x.serial : x.fecha), m = Number(x.monto), d = (vto - liq) / 365;
       const g = r2(m / Math.pow(1 + tea, d)), j = r2(m / Math.pow(1 + o.sellosTna, d));
       num('A', r, vto, FE); num('B', r, m, M2); num('D', r, m, M2, '+B' + r); num('E', r, vto, FE, '+A' + r);
       num('G', r, g, M2, `+ROUND(((D${r})*((1/(1+($H$2))^(($E${r}-H$1)/365)))),2)`); num('H', r, m - g, M2, `+D${r}-G${r}`);
-      num('J', r, j, M2, `+ROUND(((D${r})*((1/(1+($K$2))^(($E${r}-K$1)/365)))),2)`); num('K', r, m - j, M2, `+D${r}-J${r}`);
+      if (!instr) { num('J', r, j, M2, `+ROUND(((D${r})*((1/(1+($K$2))^(($E${r}-K$1)/365)))),2)`); num('K', r, m - j, M2, `+D${r}-J${r}`); }
       sB += m; sG += g; sH += m - g; sJ += j; sK += m - j;
     });
     txt('A', tot, 'Total general');
-    [['B', sB], ['D', sB], ['G', sG], ['H', sH], ['J', sJ], ['K', sK]].forEach(([c, v]) => num(c, tot, v, M2, `SUM(${c}${ini}:${c}${fin})`));
+    (instr ? [['B', sB], ['D', sB], ['G', sG], ['H', sH]] : [['B', sB], ['D', sB], ['G', sG], ['H', sH], ['J', sJ], ['K', sK]]).forEach(([c, v]) => num(c, tot, v, M2, `SUM(${c}${ini}:${c}${fin})`));
     const intereses = sB - sG, rv = tot + 3;
+    if (instr) sK = r2(sG) * o.sellosPct;
     const fila = (k, etq, v, f, pct, pctVal) => { txt('A', rv + k, etq); if (pct) num('B', rv + k, pctVal, '0.00%'); num('C', rv + k, v, M2, f); };
     fila(0, 'Valor final de los créditos cedidos', sB, '+D' + tot);
     fila(2, 'Precio de la Cesión (valor presente)', sG, '+G' + tot);
     fila(4, 'INT DESCONTADOS', intereses, `+C${rv}-C${rv + 2}`);
     fila(6, 'IVA sobre Int. Descontados', intereses * o.ivaPct, `+C${rv + 4}*B${rv + 6}`, true, o.ivaPct);
     fila(8, 'IVA Percepción sobre Int. Descontados', intereses * o.ivaPercPct, `+C${rv + 4}*B${rv + 8}`, true, o.ivaPercPct);
-    fila(10, 'SELLOS OFERTA', sK, '+K' + tot, true, o.sellosTna);
+    if (instr) fila(10, 'SELLOS INSTRUMENTAL (sobre el precio de la cesión)', sK, `+C${rv + 2}*B${rv + 10}`, true, o.sellosPct);
+    else fila(10, 'SELLOS OFERTA', sK, '+K' + tot, true, o.sellosTna);
     fila(12, 'Percepción IIBB (alícuota del padrón)', intereses * o.iibbPct, `+C${rv + 4}*B${rv + 12}`, true, o.iibbPct);
     fila(14, 'IMPORTE A TRANSFERIR (precio neto de impuestos)', sB - intereses - intereses * (o.ivaPct + o.ivaPercPct + o.iibbPct) - sK,
       `+C${rv}-C${rv + 4}-C${rv + 6}-C${rv + 8}-C${rv + 10}-C${rv + 12}`);
@@ -4765,7 +4775,7 @@
     const al = alicuotaCarta();
     if (!iibbManual) $('cIIBB').value = al.alic != null ? String(al.alic).replace('.', ',') : '';
     $('cIIBBInfo').textContent = textoInfoIIBB(al);
-    const calc = al.alic == null ? null : M.precioCesionNeto(d.fechasPago, { tasa: numeroDeCampo($('cTasa').value), liquidacion: $('cLiquid').value, iibbPct: al.alic / 100 });
+    const calc = al.alic == null ? null : M.precioCesionNeto(d.fechasPago, Object.assign({ tasa: numeroDeCampo($('cTasa').value), liquidacion: $('cLiquid').value, iibbPct: al.alic / 100 }, opcionesSellos()));
     if (!contraManual) $('cContra').value = calc ? fmtMonto(calc.neto) : '';
     const pctTxt = v => (v * 100).toFixed(2).replace('.', ',') + '%';
     caja.innerHTML = calc ? `<details style="margin:8px 0"><summary>Cálculo del desembolso${contraManual ? ' (la contraprestación está escrita a mano)' : ''}</summary>
@@ -4775,7 +4785,7 @@
       <tr><td>Intereses descontados</td><td class="num">${fmtMonto(calc.intereses)}</td></tr>
       <tr><td>IVA sobre intereses (10,5%)</td><td class="num">${fmtMonto(calc.iva)}</td></tr>
       <tr><td>Percepción IVA (1,5%)</td><td class="num">${fmtMonto(calc.ivaPerc)}</td></tr>
-      <tr><td>Sellos oferta (1,2% TNA)</td><td class="num">${fmtMonto(calc.sellos)}</td></tr>
+      <tr><td>${calc.sellosTipo === 'instrumental' ? 'Sellos instrumental (' + pctTxt(opcionesSellos().sellosPct) + ' sobre el precio de la cesión)' : 'Sellos operacional (' + pctTxt(opcionesSellos().sellosPct) + ' TNA por cuota)'}</td><td class="num">${fmtMonto(calc.sellos)}</td></tr>
       <tr><td>Percepción IIBB (${pctTxt(al.alic / 100)}, ${al.manual ? 'a mano' : 'padrón'})</td><td class="num">${fmtMonto(calc.iibb)}</td></tr>
       <tr><td><b>Importe a transferir (neto de impuestos)</b></td><td class="num"><b>${fmtMonto(calc.neto)}</b></td></tr></tbody></table></details>`
       : (al.alic == null ? aviso('warn', 'Sin la alícuota de percepción de IIBB no se calcula el importe neto: la contraprestación queda en [●].') : '');
@@ -4813,7 +4823,7 @@
     if (!dc || dc.tasa == null || !$('cLiquid').value) { informar('Falta la tasa', '<p>Para calcular el desembolso completá la <b>tasa de descuento</b> y la <b>fecha de liquidación</b>.</p>'); return; }
     const al = alicuotaCarta();
     if (al.alic == null) { informar('Falta la alícuota de IIBB', '<p>' + esc(textoInfoIIBB(al)) + '</p>'); return; }
-    const wb = libroDesembolso(dc.fechasPago, { tasa: dc.tasa, liquidacion: $('cLiquid').value, ivaPct: 0.105, ivaPercPct: 0.015, sellosTna: 0.012, iibbPct: al.alic / 100 });
+    const wb = libroDesembolso(dc.fechasPago, Object.assign({ tasa: dc.tasa, liquidacion: $('cLiquid').value, ivaPct: 0.105, ivaPercPct: 0.015, iibbPct: al.alic / 100 }, opcionesSellos()));
     const nombre = 'Desembolso_' + String(dc.cedente || 'cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '') + '_N' + (dc.secuencia != null ? dc.secuencia : '') + '.xlsx';
     await descargarLibro(nombre, wb);
   });

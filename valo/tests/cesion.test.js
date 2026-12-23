@@ -271,3 +271,18 @@ test('cesión: archivos con intereses e IVA (cuota = capital + interés + IVA): 
   assert.equal(r.tasaTea, 40.75);
   assert.deepEqual(r.fechasPago.map(f => f.monto), [750, 750]);   // sin IVA
 });
+
+test('sellos: operacional por defecto (por cuota, TNA) e instrumental (alícuota sobre el precio de la cesión)', () => {
+  const pagos = [{ fecha: '2026-12-25', monto: 1000000 }, { fecha: '2027-06-25', monto: 1000000 }];
+  const base = { tasa: 40.5, liquidacion: '2026-12-18', iibbPct: 0.06 };
+  const op = M.precioCesionNeto(pagos, base);
+  assert.equal(op.sellosTipo, 'operacional');
+  const opExp = M.precioCesionNeto(pagos, Object.assign({ sellosTipo: 'operacional' }, base));
+  assert.equal(op.sellos, opExp.sellos);
+  const ins = M.precioCesionNeto(pagos, Object.assign({ sellosTipo: 'instrumental', sellosPct: 0.012 }, base));
+  assert.equal(ins.sellosTipo, 'instrumental');
+  assert.equal(ins.sellos, Math.round(ins.precio * 0.012 * 100) / 100);
+  assert.equal(ins.precio, op.precio);
+  assert.equal(ins.neto, Math.round((ins.total - ins.intereses - ins.iva - ins.ivaPerc - ins.sellos - ins.iibb) * 100) / 100);
+  assert.notEqual(ins.sellos, op.sellos);
+});

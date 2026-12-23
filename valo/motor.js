@@ -6968,9 +6968,10 @@ try {
   // Precio de la cesión neto de impuestos (modelo "VA Precio Cesión"):
   //   TEA = ROUND((1 + TNA*30/365)^(365/30) - 1, 4); valor presente de cada cuota = ROUND(importe / (1+TEA)^(días/365), 2)
   //   intereses descontados = total - precio; IVA 10,5% y percepción de IVA 1,5% sobre esos intereses; IIBB percepción CABA 1%;
-  //   sellos oferta: la misma cuenta por cuota con una tasa anual de 1,2%.
+  //   sellos operacional (por defecto): la misma cuenta por cuota con una tasa anual de 1,2% (sellosTna).
+  //   sellos instrumental (sellosTipo 'instrumental'): una sola alícuota (sellosPct, 1,2% por defecto) sobre el precio de la cesión.
   //   Importe a transferir = total - intereses - IVA - percepción IVA - sellos - IIBB.
-  // fechasPago: [{serial|fecha, monto}]; opciones: { tasa (TNA en %), liquidacion (fecha), ivaPct, ivaPercPct, sellosTna, iibbPct }
+  // fechasPago: [{serial|fecha, monto}]; opciones: { tasa (TNA en %), liquidacion (fecha), ivaPct, ivaPercPct, sellosTna, sellosTipo, sellosPct, iibbPct }
   function precioCesionNeto(fechasPago, o) {
     o = o || {};
     const liq = aFechaSerial(o.liquidacion);
@@ -6989,10 +6990,12 @@ try {
       precio += r2(monto / Math.pow(1 + tea, dias));
       sellos += monto - r2(monto / Math.pow(1 + sellosTna, dias));
     });
+    const instrumental = o.sellosTipo === 'instrumental';
+    if (instrumental) sellos = r2(precio) * (o.sellosPct != null ? o.sellosPct : 0.012);
     const intereses = total - precio;
     const iva = intereses * ivaPct, ivaPerc = intereses * ivaPercPct, iibb = intereses * iibbPct;
     const neto = total - intereses - iva - ivaPerc - sellos - iibb;
-    return { tea, total: r2(total), precio: r2(precio), intereses: r2(intereses), iva: r2(iva), ivaPerc: r2(ivaPerc), sellos: r2(sellos), iibb: r2(iibb), neto: r2(neto) };
+    return { tea, sellosTipo: instrumental ? 'instrumental' : 'operacional', total: r2(total), precio: r2(precio), intereses: r2(intereses), iva: r2(iva), ivaPerc: r2(ivaPerc), sellos: r2(sellos), iibb: r2(iibb), neto: r2(neto) };
   }
 
   // Texto de la carta (Anexo I – Modelo de Solicitud de Cesión) como lista de párrafos { texto, negrita, alinear, espacioDespues }.
