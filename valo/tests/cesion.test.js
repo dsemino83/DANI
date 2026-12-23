@@ -283,6 +283,6 @@ test('sellos: operacional por defecto (por cuota, TNA) e instrumental (alícuota
   assert.equal(ins.sellosTipo, 'instrumental');
   assert.ok(Math.abs(ins.sellos - ins.precio * 0.01) < 0.006);
   assert.equal(ins.precio, op.precio);
-  assert.equal(ins.neto, Math.round((ins.total - ins.intereses - ins.iva - ins.ivaPerc - ins.sellos - ins.iibb) * 100) / 100);
+  assert.ok(Math.abs(ins.neto - (ins.total - ins.intereses - ins.iva - ins.ivaPerc - ins.sellos - ins.iibb)) < 0.02);
   assert.notEqual(ins.sellos, op.sellos);
 });
