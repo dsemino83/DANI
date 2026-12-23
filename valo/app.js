@@ -4698,7 +4698,8 @@
   // Tipo y alícuota de sellos elegidos en pantalla (por defecto operacional 1,2%).
   function opcionesSellos() {
     const p = numeroDeCampo($('cSellosPct').value);
-    const pct = p == null || !isFinite(p) ? 0.012 : p / 100;
+    const instr = $('cSellos').value === 'instrumental';
+    const pct = p == null || !isFinite(p) ? (instr ? 0.01 : 0.012) : p / 100;
     return { sellosTipo: $('cSellos').value === 'instrumental' ? 'instrumental' : 'operacional', sellosPct: pct, sellosTna: pct };
   }
   // Excel con el cálculo del desembolso (mismo esquema que "VA Precio Cesión"): fórmulas vivas, se puede retocar tasa y fecha.
@@ -4803,6 +4804,7 @@
     $('cartaVista').textContent = M.textoCartaCesion(M.cartaCesion(dc));
   }
   $('cartaCampos').addEventListener('input', e => {
+    if (e.target.id === 'cSellos') $('cSellosPct').value = e.target.value === 'instrumental' ? '1' : '1,2';
     if (e.target.id === 'cContra') contraManual = e.target.value.trim() !== '';
     if (e.target.id === 'cIIBB') iibbManual = e.target.value.trim() !== '';
     if (e.target.id === 'cLiquid') liquidManual = true;

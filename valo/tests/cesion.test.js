@@ -279,9 +279,9 @@ test('sellos: operacional por defecto (por cuota, TNA) e instrumental (alícuota
   assert.equal(op.sellosTipo, 'operacional');
   const opExp = M.precioCesionNeto(pagos, Object.assign({ sellosTipo: 'operacional' }, base));
   assert.equal(op.sellos, opExp.sellos);
-  const ins = M.precioCesionNeto(pagos, Object.assign({ sellosTipo: 'instrumental', sellosPct: 0.012 }, base));
+  const ins = M.precioCesionNeto(pagos, Object.assign({ sellosTipo: 'instrumental' }, base));
   assert.equal(ins.sellosTipo, 'instrumental');
-  assert.equal(ins.sellos, Math.round(ins.precio * 0.012 * 100) / 100);
+  assert.equal(ins.sellos, Math.round(ins.precio * 0.01 * 100) / 100);
   assert.equal(ins.precio, op.precio);
   assert.equal(ins.neto, Math.round((ins.total - ins.intereses - ins.iva - ins.ivaPerc - ins.sellos - ins.iibb) * 100) / 100);
   assert.notEqual(ins.sellos, op.sellos);
