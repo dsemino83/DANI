@@ -39,6 +39,16 @@ fuente = leer("pagina.html")
 local = re.sub(r'<script src="([^"?]+)(?:\?[^"]*)?"></script>', lambda m: script_en_linea(m.group(1)), fuente)
 escribir("Conversor-VALO.html", local)
 
+# Versión de un solo módulo: Descuento de cheques (mismo código, solo se muestra esa funcionalidad). Datos en el navegador.
+SOLO_CHEQUES = """<style id="soloCheques">
+  section.vista { display: none !important; }
+  #vista-cheques { display: block !important; }
+  #navSector, #btnRespaldo, #btnRestaurar, #avisoLocal, #avisoViejo, #btnLimpiarPantalla { display: none !important; }
+</style>"""
+solo = local.replace("</head>", SOLO_CHEQUES + "\n</head>", 1)
+solo = re.sub(r"<title>[^<]*</title>", "<title>VALO – Descuento de cheques</title>", solo, count=1)
+escribir("Descuento-de-cheques.html", solo)
+
 
 # Versión compartida (claude.ai).
 def script_compartido(m):
