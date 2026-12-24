@@ -510,7 +510,7 @@
       }
       await recargar();
     }
-    return { doc, collection, importar };
+    return { doc, collection, importar, leer: leerColeccion };
   }
 
   function crearUsuarioSupabase(sb, sesion) {
@@ -679,7 +679,9 @@
       },
       async padronBorrar(id) { await sb.from('padron_partes').delete().eq('id', id); },
     };
-    return Object.assign(api, cuenta, entes, padronesComp, { proveedor: 'supabase', descargaLibre: true, email, importarDocs: db.importar });
+    return Object.assign(api, cuenta, entes, padronesComp, { proveedor: 'supabase', descargaLibre: true, email, importarDocs: db.importar,
+      // Exporta colecciones tal cual están en la base: [{ path, data }] (las mismas que acepta importarDocs).
+      async exportarDocs(cols) { const t = await Promise.all(cols.map(db.leer)); return t.flat().map(f => ({ path: f.path, data: f.data })); } });
   }
 
   // Elige el modo: sitio propio con Supabase; dentro de claude.ai, su base compartida; si no, el navegador.

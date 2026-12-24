@@ -4959,6 +4959,25 @@
   }
   ['hCliente', 'hTipo', 'hAnulados'].forEach(id => $(id).addEventListener('change', renderHistorial));
 
+  // Exporta todo el historial en un .json ({ formato, docs: [{ path, data }] }); es el mismo formato que acepta "Importar datos".
+  $('btnExportarHistorialJson').addEventListener('click', async () => {
+    try {
+      const cols = ['lotes', 'lotesTxt', 'envios', 'clientes', 'carteraHist', 'maestros'];
+      let docs;
+      if (almacen.exportarDocs) docs = await almacen.exportarDocs(cols);
+      else {
+        const d = almacen.exportar();
+        docs = [];
+        cols.forEach(c => { if (Array.isArray(d[c])) d[c].forEach(x => x && x.id != null && docs.push({ path: c + '/' + x.id, data: x })); });
+      }
+      if (!docs.length) { toast('No hay historial para exportar'); return; }
+      const h = new Date(), f = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0');
+      const cuenta = c => docs.filter(x => x.path.startsWith(c + '/')).length;
+      await descargar(`eportfolio-historial-${f}.json`, JSON.stringify({ formato: 'eportfolio-historial', version: 1, exportado: h.toISOString(),
+        resumen: { lotes: cuenta('lotes'), archivosLotes: cuenta('lotesTxt'), envios: cuenta('envios'), clientes: cuenta('clientes'), maestros: cuenta('maestros'), carteraHist: cuenta('carteraHist') }, docs }));
+      toast(`Historial exportado: ${cuenta('lotes')} lotes, ${cuenta('clientes')} clientes`);
+    } catch (e) { informar('No se pudo exportar', esc(e.message || e)); }
+  });
   $('btnExportarHistorial').addEventListener('click', () => {
     const lista = lotesFiltrados();
     if (!lista.length) { toast('No hay lotes para exportar'); return; }
