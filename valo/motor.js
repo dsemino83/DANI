@@ -827,7 +827,7 @@
   // Cuotas del último periodo (o del indicado) que no están pagas ni dadas de baja y cuyo vencimiento cae en un día que el
   // calendario del modelo ('Fecha Vencimiento'[DiaEsHabil]) marca como no hábil (fines de semana y feriados). Estados excluidos:
   // los que empiezan con "Paga" (Paga, Paga a Regularizar) salvo "Paga Parcial", que todavía tiene saldo, y los que dicen "baja".
-  // opciones: { periodo: 'AAAA-MM-DD' (fin de mes; vacío = el último), fiduciante: 'nombre exacto' (vacío = todos), desde, hasta ('AAAA-MM-DD') }
+  // opciones: { excluir: ['AAAA-MM-DD', …] fechas a no contar, periodo: 'AAAA-MM-DD' (fin de mes; vacío = el último), fiduciante: 'nombre exacto' (vacío = todos), desde, hasta ('AAAA-MM-DD') }
   const DAX_COLUMNAS_NO_HABIL = [
     ['Fiduciante', 'xFdte'], ['Fideicomiso', 'RELATED ( \'Fideicomiso\'[Fideicomiso] )'], ['Serie', 'RELATED ( \'Fideicomiso\'[FideicomisoSerie] )'],
     ['FideicomisoId', "RELATED ( 'Fideicomiso'[FideicomisoId] )"], ['Nro crédito', 'NroCredito'], ['Cuota', 'CuotaNumero'], ['CUIT deudor', 'CUITDeudor'],
@@ -844,6 +844,9 @@
     const f = [`${c('Periodo')} = ElPeriodo`, "'Fecha Vencimiento'[DiaEsHabil] = \"NO\"", `TREATAS ( EstadosAbiertos, ${c('FideicomisoCreditoCuotaEstadoId')} )`];
     if (fecha(opciones.desde)) f.push(`${c('CuotaFechaVencimientoId')} >= ${fecha(opciones.desde)}`);
     if (fecha(opciones.hasta)) f.push(`${c('CuotaFechaVencimientoId')} <= ${fecha(opciones.hasta)}`);
+    // excluir: fechas ('AAAA-MM-DD') que no se cuentan (por ejemplo un feriado decretado a último momento).
+    const excl = (opciones.excluir || []).map(fecha).filter(Boolean);
+    if (excl.length) f.push(`NOT ( ${c('CuotaFechaVencimientoId')} IN { ${excl.join(', ')} } )`);
     if (opciones.fiduciante) f.push(`'Fiduciante'[Ente] = ${q(opciones.fiduciante)}`);
     f.push("'Fiduciante'[ETLCurrent] = TRUE ()");
     return { per, filtros: f };

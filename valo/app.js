@@ -1690,13 +1690,17 @@
     b.disabled = true;
     try {
       est.textContent = 'Consultando los fiduciantes…';
-      const lista = M.leerFilasPowerBI(await consultarPbi(M.daxFiduciantesNoHabiles())).datos
+      const excluir = ($('noHabilesExcluir').value.match(/\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4}|\d{4}-\d{2}-\d{2}/g) || []).map(t => {
+        const m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+        return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : t;
+      });
+      const lista = M.leerFilasPowerBI(await consultarPbi(M.daxFiduciantesNoHabiles({ excluir }))).datos
         .map(r => ({ nombre: r['Ente'] || r['Fiduciante[Ente]'] || Object.values(r)[0], n: Number(r['xCuotas']) || 0 })).filter(x => x.nombre);
       if (!lista.length) { est.textContent = 'No hay cuotas abiertas que venzan en días no hábiles.'; b.disabled = false; return; }
       const porFiduciante = [];
       for (let i = 0; i < lista.length; i++) {
         est.textContent = `Trayendo ${lista[i].nombre} (${i + 1} de ${lista.length}, ${lista[i].n} cuotas)…`;
-        porFiduciante.push({ fiduciante: lista[i].nombre, filas: M.leerFilasPowerBI(await consultarPbi(M.daxCuotasNoHabiles({ fiduciante: lista[i].nombre }))).datos });
+        porFiduciante.push({ fiduciante: lista[i].nombre, filas: M.leerFilasPowerBI(await consultarPbi(M.daxCuotasNoHabiles({ fiduciante: lista[i].nombre, excluir }))).datos });
       }
       const r = M.armarCuotasNoHabiles(porFiduciante);
       const wb = XLSX.utils.book_new();

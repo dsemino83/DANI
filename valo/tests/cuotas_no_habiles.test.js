@@ -38,3 +38,9 @@ test('cuotas en días no hábiles: la consulta excluye pagas y bajas y filtra el
   assert.ok(/ElPeriodo = DATE \( 2026, 11, 30 \)/.test(M.daxCuotasNoHabiles({ periodo: '2026-11-30' })));
   assert.ok(/Fiduciante'\[Ente\]/.test(M.daxFiduciantesNoHabiles()));
 });
+
+test('cuotas en días no hábiles: fechas excluidas', () => {
+  const d = M.daxCuotasNoHabiles({ excluir: ['2026-11-09', '2026-11-10', 'x'] });
+  assert.ok(/NOT \( 'fctFideicomisoCuotaSaldo'\[CuotaFechaVencimientoId\] IN \{ DATE \( 2026, 11, 9 \), DATE \( 2026, 11, 10 \) \} \)/.test(d));
+  assert.ok(!/ IN \{/.test(M.daxFiduciantesNoHabiles()));
+});
