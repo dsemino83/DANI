@@ -1694,13 +1694,21 @@
         const m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
         return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : t;
       });
-      const lista = M.leerFilasPowerBI(await consultarPbi(M.daxFiduciantesNoHabiles({ excluir }))).datos
-        .map(r => ({ nombre: r['Ente'] || r['Fiduciante[Ente]'] || Object.values(r)[0], n: Number(r['xCuotas']) || 0 })).filter(x => x.nombre);
-      if (!lista.length) { est.textContent = 'No hay cuotas abiertas que venzan en días no hábiles.'; b.disabled = false; return; }
+      const conteos = M.leerFilasPowerBI(await consultarPbi(M.daxFiduciantesNoHabiles())).datos;
+      // Feriados y puentes que el modelo tiene cargados (su calendario marca todo como hábil desde marzo de 2027: ahí valen los feriados de la ley).
+      est.textContent = 'Consultando el calendario…';
+      const feriadosModelo = M.leerFilasPowerBI(await consultarPbi(M.daxFeriadosModelo('2025-12-01', '2027-02-28'))).datos
+        .filter(x => !/^(s[aá]bado|domingo)$/i.test(String(x.d || ''))).map(x => String(x.f).slice(0, 10));
+      const plan = M.planCuotasNoHabiles(conteos, { excluir, feriadosExtra: feriadosModelo });
+      if (!plan.length) { est.textContent = 'No hay cuotas abiertas que venzan en días no hábiles.'; b.disabled = false; return; }
       const porFiduciante = [];
-      for (let i = 0; i < lista.length; i++) {
-        est.textContent = `Trayendo ${lista[i].nombre} (${i + 1} de ${lista.length}, ${lista[i].n} cuotas)…`;
-        porFiduciante.push({ fiduciante: lista[i].nombre, filas: M.leerFilasPowerBI(await consultarPbi(M.daxCuotasNoHabiles({ fiduciante: lista[i].nombre, excluir }))).datos });
+      for (let i = 0; i < plan.length; i++) {
+        const filas = [];
+        for (let g = 0; g < plan[i].grupos.length; g++) {
+          est.textContent = `Trayendo ${plan[i].fiduciante} (${i + 1} de ${plan.length}, ${plan[i].cuotas} cuotas; parte ${g + 1} de ${plan[i].grupos.length})…`;
+          filas.push(...M.leerFilasPowerBI(await consultarPbi(M.daxCuotasNoHabiles({ fiduciante: plan[i].fiduciante, fechas: plan[i].grupos[g] }))).datos);
+        }
+        porFiduciante.push({ fiduciante: plan[i].fiduciante, filas });
       }
       const r = M.armarCuotasNoHabiles(porFiduciante);
       const wb = XLSX.utils.book_new();

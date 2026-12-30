@@ -831,26 +831,14 @@
   const DAX_COLUMNAS_NO_HABIL = [
     ['Fiduciante', 'xFdte'], ['Fideicomiso', 'RELATED ( \'Fideicomiso\'[Fideicomiso] )'], ['Serie', 'RELATED ( \'Fideicomiso\'[FideicomisoSerie] )'],
     ['FideicomisoId', "RELATED ( 'Fideicomiso'[FideicomisoId] )"], ['Nro crédito', 'NroCredito'], ['Cuota', 'CuotaNumero'], ['CUIT deudor', 'CUITDeudor'],
-    ['Vencimiento', 'CuotaFechaVencimientoId'], ['Día hábil (modelo)', "RELATED ( 'Fecha Vencimiento'[DiaEsHabil] )"], ['Estado Id', 'FideicomisoCreditoCuotaEstadoId'],
+    ['Vencimiento', 'CuotaFechaVencimientoId'], ['Estado Id', 'FideicomisoCreditoCuotaEstadoId'],
     ['Estado', 'xEstado'], ['Capital', 'Capital'], ['Saldo capital', 'Saldo_Capital'], ['Interés', 'Interes'], ['Saldo interés', 'Saldo_Interes'],
     ['Comisión', 'Comision'], ['Saldo comisión', 'Saldo_Comision'], ['Seguro', 'Seguro'], ['Saldo seguro', 'Saldo_Seguro'], ['Gastos', 'Gastos'], ['Saldo gastos', 'Saldo_Gastos'],
     ['Saldo punitorios', 'Saldo Punitorios'], ['Saldo de deuda', 'SaldoDeDeuda'], ['Valor nominal', 'ValorNominal'], ['Nro lote', 'Numero de Lote'], ['Fecha de corte', 'Fecha de Corte'], ['Periodo', 'Periodo'],
   ];
-  // Filtros como argumentos de CALCULATETABLE (se propagan por las relaciones del modelo): consume mucha menos memoria que FILTER + RELATED por fila.
-  function daxFiltrosNoHabil(opciones, t, c) {
-    const fecha = x => { const m = String(x || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `DATE ( ${+m[1]}, ${+m[2]}, ${+m[3]} )` : ''; };
-    const q = x => '"' + String(x).replace(/"/g, '""') + '"';
-    const per = fecha(opciones.periodo) || `CALCULATE ( MAX ( ${c('Periodo')} ), ALL ( '${t}' ) )`;
-    const f = [`${c('Periodo')} = ElPeriodo`, "'Fecha Vencimiento'[DiaEsHabil] = \"NO\"", `TREATAS ( EstadosAbiertos, ${c('FideicomisoCreditoCuotaEstadoId')} )`];
-    if (fecha(opciones.desde)) f.push(`${c('CuotaFechaVencimientoId')} >= ${fecha(opciones.desde)}`);
-    if (fecha(opciones.hasta)) f.push(`${c('CuotaFechaVencimientoId')} <= ${fecha(opciones.hasta)}`);
-    // excluir: fechas ('AAAA-MM-DD') que no se cuentan (por ejemplo un feriado decretado a último momento).
-    const excl = (opciones.excluir || []).map(fecha).filter(Boolean);
-    if (excl.length) f.push(`NOT ( ${c('CuotaFechaVencimientoId')} IN { ${excl.join(', ')} } )`);
-    if (opciones.fiduciante) f.push(`'Fiduciante'[Ente] = ${q(opciones.fiduciante)}`);
-    f.push("'Fiduciante'[ETLCurrent] = TRUE ()");
-    return { per, filtros: f };
-  }
+  // El calendario del modelo ('Fecha Vencimiento'[DiaEsHabil]) marca como hábil todo desde marzo de 2027 (incluso sábados y domingos),
+  // así que los días no hábiles se calculan acá (sábados, domingos y feriadosArgentina) y se piden por fecha. Se suman los feriados
+  // y puentes que el modelo sí tiene cargados (daxFeriadosModelo).
   const DAX_ESTADOS_ABIERTOS = [
     '  VAR EstadosAbiertos =',
     "    SELECTCOLUMNS ( FILTER ( 'FideicomisoCreditoCuotaEstado',",
@@ -858,28 +846,64 @@
     "      && ( LEFT ( 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstado], 4 ) <> \"Paga\" || 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstado] = \"Paga Parcial\" ) ),",
     "      \"id\", 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstadoId] )",
   ];
+  const dax_fecha = x => { const m = String(x || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `DATE ( ${+m[1]}, ${+m[2]}, ${+m[3]} )` : ''; };
+  const dax_texto = x => '"' + String(x).replace(/"/g, '""') + '"';
+  function daxPeriodoCuotas(opciones, t) {
+    return dax_fecha(opciones.periodo) || `CALCULATE ( MAX ( '${t}'[Periodo] ), ALL ( '${t}' ) )`;
+  }
+  // Cuotas abiertas (no pagas, sin baja) por fiduciante y fecha de vencimiento: cuántas hay de cada una.
+  function daxFiduciantesNoHabiles(opciones = {}) {
+    const t = opciones.tabla || PBI_TABLA, c = n => `'${t}'[${n}]`;
+    return [
+      'DEFINE', `  VAR ElPeriodo = ${daxPeriodoCuotas(opciones, t)}`, ...DAX_ESTADOS_ABIERTOS,
+      'EVALUATE', '  CALCULATETABLE (', `    SUMMARIZECOLUMNS ( 'Fiduciante'[Ente], ${c('CuotaFechaVencimientoId')}, "xCuotas", COUNTROWS ( '${t}' ) ),`,
+      `    ${c('Periodo')} = ElPeriodo,`, `    TREATAS ( EstadosAbiertos, ${c('FideicomisoCreditoCuotaEstadoId')} ),`, "    'Fiduciante'[ETLCurrent] = TRUE () )",
+    ].join('\n');
+  }
+  // Días no hábiles que el calendario del modelo tiene cargados entre dos fechas (los feriados y puentes; los fines de semana ya los sé).
+  function daxFeriadosModelo(desde, hasta) {
+    return ['EVALUATE', "  SELECTCOLUMNS ( FILTER ( 'Fecha Vencimiento',", `    'Fecha Vencimiento'[DiaEsHabil] = "NO" && 'Fecha Vencimiento'[Fecha] >= ${dax_fecha(desde)} && 'Fecha Vencimiento'[Fecha] <= ${dax_fecha(hasta)} ),`,
+      "    \"f\", 'Fecha Vencimiento'[Fecha], \"d\", 'Fecha Vencimiento'[DiaDeSemanaNombre] )"].join('\n');
+  }
+  // Detalle de las cuotas de un fiduciante que vencen en las fechas indicadas ('AAAA-MM-DD', unas pocas por consulta).
   function daxCuotasNoHabiles(opciones = {}) {
     const t = opciones.tabla || PBI_TABLA, c = n => `'${t}'[${n}]`;
-    const { per, filtros } = daxFiltrosNoHabil(opciones, t, c);
+    const fechas = (opciones.fechas || []).map(dax_fecha).filter(Boolean);
+    if (!fechas.length) throw new Error('daxCuotasNoHabiles: faltan las fechas de vencimiento');
+    const filtros = [`${c('Periodo')} = ElPeriodo`, `TREATAS ( EstadosAbiertos, ${c('FideicomisoCreditoCuotaEstadoId')} )`, `${c('CuotaFechaVencimientoId')} IN { ${fechas.join(', ')} }`, "'Fiduciante'[ETLCurrent] = TRUE ()"];
+    if (opciones.fiduciante) filtros.push(`'Fiduciante'[Ente] = ${dax_texto(opciones.fiduciante)}`);
     const cols = DAX_COLUMNAS_NO_HABIL.map(([h, e]) => `    "${h}", ${e === 'xFdte' || e === 'xEstado' ? '[' + e + ']' : /[(\[]/.test(e) ? e : c(e)}`).join(',\n');
     return [
-      'DEFINE', `  VAR ElPeriodo = ${per}`, ...DAX_ESTADOS_ABIERTOS,
+      'DEFINE', `  VAR ElPeriodo = ${daxPeriodoCuotas(opciones, t)}`, ...DAX_ESTADOS_ABIERTOS,
       '  VAR Base =', `    CALCULATETABLE ( '${t}',`, '      ' + filtros.join(',\n      ') + ' )',
       'EVALUATE', '  SELECTCOLUMNS (', '    ADDCOLUMNS ( Base,',
-      `      "xFdte", ${opciones.fiduciante ? '"' + String(opciones.fiduciante).replace(/"/g, '""') + '"' : `LOOKUPVALUE ( 'Fiduciante'[Ente], 'Fiduciante'[EnteId], ${c('EnteFiducianteId')}, 'Fiduciante'[ETLCurrent], TRUE () )`},`,
+      `      "xFdte", ${opciones.fiduciante ? dax_texto(opciones.fiduciante) : `LOOKUPVALUE ( 'Fiduciante'[Ente], 'Fiduciante'[EnteId], ${c('EnteFiducianteId')}, 'Fiduciante'[ETLCurrent], TRUE () )`},`,
       `      "xEstado", LOOKUPVALUE ( 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstado], 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstadoId], ${c('FideicomisoCreditoCuotaEstadoId')} ) ),`,
       cols, '  )',
     ].join('\n');
   }
-  // Fiduciantes con cuotas en esa situación (para pedir el detalle de a uno: Power BI corta las respuestas grandes).
-  function daxFiduciantesNoHabiles(opciones = {}) {
-    const t = opciones.tabla || PBI_TABLA, c = n => `'${t}'[${n}]`;
-    const { per, filtros } = daxFiltrosNoHabil(Object.assign({}, opciones, { fiduciante: '' }), t, c);
-    return [
-      'DEFINE', `  VAR ElPeriodo = ${per}`, ...DAX_ESTADOS_ABIERTOS,
-      'EVALUATE', '  CALCULATETABLE (', `    SUMMARIZECOLUMNS ( 'Fiduciante'[Ente], "xCuotas", COUNTROWS ( '${t}' ) ),`,
-      '    ' + filtros.join(',\n    ') + ' )',
-    ].join('\n');
+  // Plan de consultas: de los conteos por fiduciante y fecha (daxFiduciantesNoHabiles) arma, por fiduciante, los grupos de fechas no
+  // hábiles con a lo sumo `maxFilas` cuotas cada uno (Power BI corta las respuestas grandes). `feriadosExtra`: feriados del modelo;
+  // `excluir`: fechas que no se cuentan (por ejemplo un feriado decretado a último momento).
+  function planCuotasNoHabiles(conteos, opciones = {}) {
+    const maxFilas = opciones.maxFilas || 6000, excluir = new Set(opciones.excluir || []);
+    const porFdte = new Map(), fechas = [];
+    (conteos || []).forEach(r => {
+      const f = String(r.CuotaFechaVencimientoId || '').slice(0, 10), n = Number(r.xCuotas) || 0, nombre = r.Ente;
+      if (!nombre || !/^\d{4}-\d{2}-\d{2}$/.test(f) || !n) return;
+      fechas.push(f);
+      if (!porFdte.has(nombre)) porFdte.set(nombre, []);
+      porFdte.get(nombre).push({ f, n });
+    });
+    if (!fechas.length) return [];
+    fechas.sort();
+    const noHab = new Set(diasNoHabiles(fechas[0], fechas[fechas.length - 1], opciones.feriadosExtra || []));
+    return [...porFdte.keys()].sort().map(nombre => {
+      const dias = porFdte.get(nombre).filter(x => noHab.has(x.f) && !excluir.has(x.f)).sort((a, b) => a.f.localeCompare(b.f));
+      const grupos = []; let g = null;
+      dias.forEach(x => { if (!g || (g.n + x.n > maxFilas && g.fechas.length)) { g = { fechas: [], n: 0 }; grupos.push(g); } g.fechas.push(x.f); g.n += x.n; });
+      return { fiduciante: nombre, cuotas: dias.reduce((a, x) => a + x.n, 0), grupos: grupos.map(x => x.fechas) };
+    }).filter(p => p.cuotas);
   }
   // Una cuota por fila con día de la semana y motivo: Sábado, Domingo o Feriado (día no hábil de lunes a viernes).
   const DIAS_SEMANA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -892,10 +916,34 @@
     return Object.assign({}, r, { 'Vencimiento': f, 'Día de la semana': DIAS_SEMANA[dow], 'Día': finde ? DIAS_SEMANA[dow] : 'Feriado' });
   }
 
+  // Feriados nacionales de Argentina de un año (Ley 27.399): inamovibles, Carnaval y Viernes Santo según la Pascua, y trasladables
+  // (17/6, 17/8, 12/10, 20/11: martes y miércoles pasan al lunes anterior; jueves y viernes, al lunes siguiente).
+  // No incluye los "días puente" ni los feriados que decreta el Ejecutivo cada año: se agregan a mano.
+  // Devuelve ['AAAA-MM-DD', ...] ordenado.
+  function feriadosArgentina(anio) {
+    const f = (m, d) => new Date(Date.UTC(anio, m - 1, d));
+    const a = anio % 19, b = Math.floor(anio / 100), c = anio % 100, d = Math.floor(b / 4), e = b % 4, g = Math.floor((8 * b + 13) / 25);
+    const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 19 * l) / 433);
+    const mes = Math.floor((h + l - 7 * m + 90) / 25), dia = (h + l - 7 * m + 114) % 31 + 1;
+    const pascua = f(mes, dia), mas = n => new Date(pascua.getTime() + n * 86400000);
+    const trasl = (m, dd) => { const x = f(m, dd), w = x.getUTCDay(); return w === 2 || w === 3 ? new Date(x.getTime() - (w - 1) * 86400000) : w === 4 || w === 5 ? new Date(x.getTime() + (8 - w) * 86400000) : x; };
+    const dias = [f(1, 1), mas(-48), mas(-47), f(3, 24), f(4, 2), mas(-2), f(5, 1), f(5, 25), trasl(6, 17), f(6, 20), f(7, 9), trasl(8, 17), trasl(10, 12), trasl(11, 20), f(12, 8), f(12, 25)];
+    return [...new Set(dias.map(x => x.toISOString().slice(0, 10)))].sort();
+  }
+  // Días no hábiles entre dos fechas ('AAAA-MM-DD', inclusive): sábados, domingos y feriados de feriadosArgentina (más "extra").
+  function diasNoHabiles(desde, hasta, extra = []) {
+    const fer = new Set(extra), out = [];
+    for (let y = Number(desde.slice(0, 4)); y <= Number(hasta.slice(0, 4)); y++) feriadosArgentina(y).forEach(x => fer.add(x));
+    for (let t = Date.parse(desde + 'T00:00:00Z'); t <= Date.parse(hasta + 'T00:00:00Z'); t += 86400000) {
+      const x = new Date(t), iso = x.toISOString().slice(0, 10), w = x.getUTCDay();
+      if (w === 0 || w === 6 || fer.has(iso)) out.push(iso);
+    }
+    return out;
+  }
   // Arma las hojas del Excel: "Resumen" (una fila por fiduciante) y una hoja por fiduciante con el detalle de cada cuota.
   // porFiduciante: [{ fiduciante, filas: [fila de Power BI leída con leerFilasPowerBI().datos] }]
   function armarCuotasNoHabiles(porFiduciante) {
-    const orden = ['Fiduciante', 'Fideicomiso', 'Serie', 'FideicomisoId', 'Nro crédito', 'Cuota', 'CUIT deudor', 'Vencimiento', 'Día de la semana', 'Día', 'Día hábil (modelo)', 'Estado Id', 'Estado'];
+    const orden = ['Fiduciante', 'Fideicomiso', 'Serie', 'FideicomisoId', 'Nro crédito', 'Cuota', 'CUIT deudor', 'Vencimiento', 'Día de la semana', 'Día', 'Estado Id', 'Estado'];
     const resto = DAX_COLUMNAS_NO_HABIL.map(x => x[0]).filter(h => !orden.includes(h));
     const encabezados = orden.concat(resto);
     const usados = new Set();
@@ -7455,7 +7503,7 @@ try {
     leerTxtMeli, bancoMeliDeTxt, bancosParaMeli,
     sqlExtraccionCartera, bookmarkletCartera, scriptPowerShellCartera, comandoTareaCartera, IMPORTES_CARTERA,
     NO_COBIS, ultimoDiaHabil, fechasNoCobis, FCIC_MELI_INICIAL, FERIADOS_AR, diaHabilAnterior, fechasFcicMeli, leerReporteCupones, armarNoCobisFcic, lineaNoCobis, txtNoCobis, loteApiNoCobis, scriptPowerShellNoCobis, scriptPowerShellProbarNoCobis, cmdVerificarNoCobis, scriptPowerShellAgenteNoCobis, cmdEnvioNoCobis,
-    dniDeCuit, bloquesDelResumen, grillaDelResumen, completarConGrilla, completarConReferencia, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitCoincideConDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, montoDeUso, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxCuotasNoHabiles, daxFiduciantesNoHabiles, filaNoHabil, armarCuotasNoHabiles, DAX_COLUMNAS_NO_HABIL, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
+    dniDeCuit, bloquesDelResumen, grillaDelResumen, completarConGrilla, completarConReferencia, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitCoincideConDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, montoDeUso, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxCuotasNoHabiles, daxFiduciantesNoHabiles, daxFeriadosModelo, planCuotasNoHabiles, feriadosArgentina, diasNoHabiles, filaNoHabil, armarCuotasNoHabiles, DAX_COLUMNAS_NO_HABIL, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
     leerCsv, encabezadosEjemplo, leerDefinicionInterfaz, sugerirColumna, detectarHojaInterfaz,
     normalizar, provinciaPorNombre, crearBuscadorBancoPorNombre, round2, aNumero, aFechaSerial, aCodigoBanco,
     fechaDDMMYY, fechaYYYYMMDD, fechaLegible, hoyDDMMYY,
