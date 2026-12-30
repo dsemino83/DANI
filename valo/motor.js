@@ -823,6 +823,101 @@
 
   // Filas que devuelve Power BI (firstTableRows del flujo o la respuesta cruda de executeQueries):
   // las claves vienen como "[Titular]" o "tabla[Columna]"; se dejan solo con el nombre de la columna.
+  // ---------------------------------------------------- CUOTAS QUE VENCEN EN DÍAS NO HÁBILES (ePortfolio_Mensual)
+  // Cuotas del último periodo (o del indicado) que no están pagas ni dadas de baja y cuyo vencimiento cae en un día que el
+  // calendario del modelo ('Fecha Vencimiento'[DiaEsHabil]) marca como no hábil (fines de semana y feriados). Estados excluidos:
+  // los que empiezan con "Paga" (Paga, Paga a Regularizar) salvo "Paga Parcial", que todavía tiene saldo, y los que dicen "baja".
+  // opciones: { periodo: 'AAAA-MM-DD' (fin de mes; vacío = el último), fiduciante: 'nombre exacto' (vacío = todos), desde, hasta ('AAAA-MM-DD') }
+  const DAX_COLUMNAS_NO_HABIL = [
+    ['Fiduciante', 'xFdte'], ['Fideicomiso', 'RELATED ( \'Fideicomiso\'[Fideicomiso] )'], ['Serie', 'RELATED ( \'Fideicomiso\'[FideicomisoSerie] )'],
+    ['FideicomisoId', "RELATED ( 'Fideicomiso'[FideicomisoId] )"], ['Nro crédito', 'NroCredito'], ['Cuota', 'CuotaNumero'], ['CUIT deudor', 'CUITDeudor'],
+    ['Vencimiento', 'CuotaFechaVencimientoId'], ['Día hábil (modelo)', "RELATED ( 'Fecha Vencimiento'[DiaEsHabil] )"], ['Estado Id', 'FideicomisoCreditoCuotaEstadoId'],
+    ['Estado', 'xEstado'], ['Capital', 'Capital'], ['Saldo capital', 'Saldo_Capital'], ['Interés', 'Interes'], ['Saldo interés', 'Saldo_Interes'],
+    ['Comisión', 'Comision'], ['Saldo comisión', 'Saldo_Comision'], ['Seguro', 'Seguro'], ['Saldo seguro', 'Saldo_Seguro'], ['Gastos', 'Gastos'], ['Saldo gastos', 'Saldo_Gastos'],
+    ['Saldo punitorios', 'Saldo Punitorios'], ['Saldo de deuda', 'SaldoDeDeuda'], ['Valor nominal', 'ValorNominal'], ['Nro lote', 'Numero de Lote'], ['Fecha de corte', 'Fecha de Corte'], ['Periodo', 'Periodo'],
+  ];
+  // Filtros como argumentos de CALCULATETABLE (se propagan por las relaciones del modelo): consume mucha menos memoria que FILTER + RELATED por fila.
+  function daxFiltrosNoHabil(opciones, t, c) {
+    const fecha = x => { const m = String(x || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `DATE ( ${+m[1]}, ${+m[2]}, ${+m[3]} )` : ''; };
+    const q = x => '"' + String(x).replace(/"/g, '""') + '"';
+    const per = fecha(opciones.periodo) || `CALCULATE ( MAX ( ${c('Periodo')} ), ALL ( '${t}' ) )`;
+    const f = [`${c('Periodo')} = ElPeriodo`, "'Fecha Vencimiento'[DiaEsHabil] = \"NO\"", `TREATAS ( EstadosAbiertos, ${c('FideicomisoCreditoCuotaEstadoId')} )`];
+    if (fecha(opciones.desde)) f.push(`${c('CuotaFechaVencimientoId')} >= ${fecha(opciones.desde)}`);
+    if (fecha(opciones.hasta)) f.push(`${c('CuotaFechaVencimientoId')} <= ${fecha(opciones.hasta)}`);
+    if (opciones.fiduciante) f.push(`'Fiduciante'[Ente] = ${q(opciones.fiduciante)}`);
+    f.push("'Fiduciante'[ETLCurrent] = TRUE ()");
+    return { per, filtros: f };
+  }
+  const DAX_ESTADOS_ABIERTOS = [
+    '  VAR EstadosAbiertos =',
+    "    SELECTCOLUMNS ( FILTER ( 'FideicomisoCreditoCuotaEstado',",
+    "      NOT ( SEARCH ( \"baja\", 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstado], 1, 0 ) > 0 )",
+    "      && ( LEFT ( 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstado], 4 ) <> \"Paga\" || 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstado] = \"Paga Parcial\" ) ),",
+    "      \"id\", 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstadoId] )",
+  ];
+  function daxCuotasNoHabiles(opciones = {}) {
+    const t = opciones.tabla || PBI_TABLA, c = n => `'${t}'[${n}]`;
+    const { per, filtros } = daxFiltrosNoHabil(opciones, t, c);
+    const cols = DAX_COLUMNAS_NO_HABIL.map(([h, e]) => `    "${h}", ${e === 'xFdte' || e === 'xEstado' ? '[' + e + ']' : /[(\[]/.test(e) ? e : c(e)}`).join(',\n');
+    return [
+      'DEFINE', `  VAR ElPeriodo = ${per}`, ...DAX_ESTADOS_ABIERTOS,
+      '  VAR Base =', `    CALCULATETABLE ( '${t}',`, '      ' + filtros.join(',\n      ') + ' )',
+      'EVALUATE', '  SELECTCOLUMNS (', '    ADDCOLUMNS ( Base,',
+      `      "xFdte", ${opciones.fiduciante ? '"' + String(opciones.fiduciante).replace(/"/g, '""') + '"' : `LOOKUPVALUE ( 'Fiduciante'[Ente], 'Fiduciante'[EnteId], ${c('EnteFiducianteId')}, 'Fiduciante'[ETLCurrent], TRUE () )`},`,
+      `      "xEstado", LOOKUPVALUE ( 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstado], 'FideicomisoCreditoCuotaEstado'[FideicomisoCreditoCuotaEstadoId], ${c('FideicomisoCreditoCuotaEstadoId')} ) ),`,
+      cols, '  )',
+    ].join('\n');
+  }
+  // Fiduciantes con cuotas en esa situación (para pedir el detalle de a uno: Power BI corta las respuestas grandes).
+  function daxFiduciantesNoHabiles(opciones = {}) {
+    const t = opciones.tabla || PBI_TABLA, c = n => `'${t}'[${n}]`;
+    const { per, filtros } = daxFiltrosNoHabil(Object.assign({}, opciones, { fiduciante: '' }), t, c);
+    return [
+      'DEFINE', `  VAR ElPeriodo = ${per}`, ...DAX_ESTADOS_ABIERTOS,
+      'EVALUATE', '  CALCULATETABLE (', `    SUMMARIZECOLUMNS ( 'Fiduciante'[Ente], "xCuotas", COUNTROWS ( '${t}' ) ),`,
+      '    ' + filtros.join(',\n    ') + ' )',
+    ].join('\n');
+  }
+  // Una cuota por fila con día de la semana y motivo: Sábado, Domingo o Feriado (día no hábil de lunes a viernes).
+  const DIAS_SEMANA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+  function filaNoHabil(r) {
+    const f = String(r['Vencimiento'] == null ? '' : r['Vencimiento']).slice(0, 10);
+    const m = f.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const dow = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay();
+    const finde = dow === 0 || dow === 6;
+    return Object.assign({}, r, { 'Vencimiento': f, 'Día de la semana': DIAS_SEMANA[dow], 'Día': finde ? DIAS_SEMANA[dow] : 'Feriado' });
+  }
+
+  // Arma las hojas del Excel: "Resumen" (una fila por fiduciante) y una hoja por fiduciante con el detalle de cada cuota.
+  // porFiduciante: [{ fiduciante, filas: [fila de Power BI leída con leerFilasPowerBI().datos] }]
+  function armarCuotasNoHabiles(porFiduciante) {
+    const orden = ['Fiduciante', 'Fideicomiso', 'Serie', 'FideicomisoId', 'Nro crédito', 'Cuota', 'CUIT deudor', 'Vencimiento', 'Día de la semana', 'Día', 'Día hábil (modelo)', 'Estado Id', 'Estado'];
+    const resto = DAX_COLUMNAS_NO_HABIL.map(x => x[0]).filter(h => !orden.includes(h));
+    const encabezados = orden.concat(resto);
+    const usados = new Set();
+    const nombreHoja = n => {
+      let b = String(n || 'Sin fiduciante').replace(/[\\\/?*\[\]:]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Fiduciante', k = b, i = 2;
+      while (usados.has(k.toLowerCase())) { const suf = ' ' + i++; k = b.slice(0, 31 - suf.length) + suf; }
+      usados.add(k.toLowerCase());
+      return k;
+    };
+    usados.add('resumen');
+    const hojas = [], resumen = [];
+    (porFiduciante || []).slice().sort((a, b) => String(a.fiduciante).localeCompare(String(b.fiduciante))).forEach(g => {
+      const filas = (g.filas || []).map(filaNoHabil).filter(Boolean)
+        .sort((a, b) => a['Vencimiento'].localeCompare(b['Vencimiento']) || String(a['Serie']).localeCompare(String(b['Serie']), 'es', { numeric: true }) || Number(a['Nro crédito']) - Number(b['Nro crédito']) || Number(a['Cuota']) - Number(b['Cuota']));
+      if (!filas.length) return;
+      const cuenta = d => filas.filter(f => f['Día'] === d).length;
+      resumen.push({ 'Fiduciante': g.fiduciante, 'Cuotas': filas.length, 'Créditos': new Set(filas.map(f => f['Serie'] + '|' + f['Nro crédito'])).size,
+        'Sábado': cuenta('Sábado'), 'Domingo': cuenta('Domingo'), 'Feriado': cuenta('Feriado'),
+        'Saldo capital': Math.round(filas.reduce((a, f) => a + (Number(f['Saldo capital']) || 0), 0) * 100) / 100,
+        'Saldo de deuda': Math.round(filas.reduce((a, f) => a + (Number(f['Saldo de deuda']) || 0), 0) * 100) / 100 });
+      hojas.push({ nombre: nombreHoja(g.fiduciante), encabezados, filas });
+    });
+    return { resumen, hojas };
+  }
+
   function leerFilasPowerBI(respuesta) {
     let filas = respuesta;
     if (filas && !Array.isArray(filas)) {
@@ -7357,7 +7452,7 @@ try {
     leerTxtMeli, bancoMeliDeTxt, bancosParaMeli,
     sqlExtraccionCartera, bookmarkletCartera, scriptPowerShellCartera, comandoTareaCartera, IMPORTES_CARTERA,
     NO_COBIS, ultimoDiaHabil, fechasNoCobis, FCIC_MELI_INICIAL, FERIADOS_AR, diaHabilAnterior, fechasFcicMeli, leerReporteCupones, armarNoCobisFcic, lineaNoCobis, txtNoCobis, loteApiNoCobis, scriptPowerShellNoCobis, scriptPowerShellProbarNoCobis, cmdVerificarNoCobis, scriptPowerShellAgenteNoCobis, cmdEnvioNoCobis,
-    dniDeCuit, bloquesDelResumen, grillaDelResumen, completarConGrilla, completarConReferencia, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitCoincideConDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, montoDeUso, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
+    dniDeCuit, bloquesDelResumen, grillaDelResumen, completarConGrilla, completarConReferencia, controlPorFacultad, circuitosDeTitulo, leerCartera, BASTANTEO_CATALOGO, BASTANTEO_CLAVES, BASTANTEO_EXTRA, leerPoderesOcr, leerAutoridadesOcr, COMPLIF_TIPOS, poderDesdeComplif, actaDesdeComplif, complifDeEmpresa, controlResumen, claveCriterio, usoDelResumen, aplicarRevocatorias, claveRevocatoria, poderesFirmantesD, presidentesDeActas, gruposDelUso, usoCompleto, tokensDe, combosDeClausula, poderDelPresidente, leerClienteBastanteo, cuitPorDni, cuitCoincideConDni, cuitValido, cuilDeDorsoDni, formatoCuit, firmanteDe, firmantesSinPoder, datosOnboarding, textoOnboarding, jsonPoder, jsonBastanteoUnico, jsonBastanteoV1, optimizarReglas, montoDeTexto, montoDeUso, tcDePlanilla, modeloBastanteo, analizarBastanteo, vistaAgrupada, chatContextBastanteo, condicionDeFirma, compararBastanteos, compararConExcel, equivalenciaDeLetras, renombrarGrupos, ORIGEN_ERROR_EXCEL, firmasMinimasDe, TIPOS_DE_ERROR_BASTANTEO, validarJsonBastanteo, separarNombre, leerInventarioGarantias, leerUsoAcuerdos, leerCadeval, CADEVAL_CUENTAS, armarInventariosCadeval, esEntidadNoFinanciera, leerCuentasPowerBI, clienteDeCuenta, leerPadronDesdeLineasPdf, INVENTARIOS_CONTABLES, INVENTARIO_DENOMINACION, INVENTARIO_FIRMAS, fechaReporteIso, fechaInventarioDesdeReporte, leerPadronDesdeInventarios, leerBaseEntes, unirPadron, armarInventariosContables, leerCom3500, leerTcApiBcra, elegirTipoCambio, numeroEnLetras, daxCarteraPowerBI, daxCuotasNoHabiles, daxFiduciantesNoHabiles, filaNoHabil, armarCuotasNoHabiles, DAX_COLUMNAS_NO_HABIL, daxDiagnosticoPowerBI, daxSaldoDeuda, armarSaldoDeuda, daxSaldoDeudaDetalle, armarDeudaDetalle, leerFilasPowerBI, sugerirColumnaCartera, columnasNumericasCartera, agruparCartera, valoresDistintos, sqlCartera,
     leerCsv, encabezadosEjemplo, leerDefinicionInterfaz, sugerirColumna, detectarHojaInterfaz,
     normalizar, provinciaPorNombre, crearBuscadorBancoPorNombre, round2, aNumero, aFechaSerial, aCodigoBanco,
     fechaDDMMYY, fechaYYYYMMDD, fechaLegible, hoyDDMMYY,

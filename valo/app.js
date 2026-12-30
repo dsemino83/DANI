@@ -1684,6 +1684,43 @@
     b.disabled = false;
   });
 
+  // Excel de cuotas abiertas (no pagas, sin baja) que vencen en días no hábiles: una solapa por fiduciante.
+  $('btnNoHabiles').addEventListener('click', async () => {
+    const b = $('btnNoHabiles'), est = $('noHabilesEstado');
+    b.disabled = true;
+    try {
+      est.textContent = 'Consultando los fiduciantes…';
+      const lista = M.leerFilasPowerBI(await consultarPbi(M.daxFiduciantesNoHabiles())).datos
+        .map(r => ({ nombre: r['Ente'] || r['Fiduciante[Ente]'] || Object.values(r)[0], n: Number(r['xCuotas']) || 0 })).filter(x => x.nombre);
+      if (!lista.length) { est.textContent = 'No hay cuotas abiertas que venzan en días no hábiles.'; b.disabled = false; return; }
+      const porFiduciante = [];
+      for (let i = 0; i < lista.length; i++) {
+        est.textContent = `Trayendo ${lista[i].nombre} (${i + 1} de ${lista.length}, ${lista[i].n} cuotas)…`;
+        porFiduciante.push({ fiduciante: lista[i].nombre, filas: M.leerFilasPowerBI(await consultarPbi(M.daxCuotasNoHabiles({ fiduciante: lista[i].nombre }))).datos });
+      }
+      const r = M.armarCuotasNoHabiles(porFiduciante);
+      const wb = XLSX.utils.book_new();
+      const hojaResumen = XLSX.utils.json_to_sheet(r.resumen);
+      hojaResumen['!cols'] = [{ wch: 44 }, { wch: 10 }, { wch: 10 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 18 }, { wch: 18 }];
+      XLSX.utils.book_append_sheet(wb, hojaResumen, 'Resumen');
+      r.hojas.forEach(h => {
+        const aoa = [h.encabezados].concat(h.filas.map(f => h.encabezados.map(k => k === 'Vencimiento' || k === 'Fecha de corte' || k === 'Periodo'
+          ? (f[k] ? new Date(String(f[k]).slice(0, 10) + 'T00:00:00') : '') : (f[k] == null ? '' : f[k]))));
+        const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true, dateNF: 'dd/mm/yyyy' });
+        ws['!cols'] = h.encabezados.map(k => ({ wch: /Fideicomiso$|Fiduciante/.test(k) ? 30 : Math.max(11, k.length + 2) }));
+        ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+        XLSX.utils.book_append_sheet(wb, ws, h.nombre);
+      });
+      const hoy = new Date(), f = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0');
+      await descargarLibro(`Cuotas_en_dias_no_habiles_${f}.xlsx`, wb);
+      const tot = r.resumen.reduce((a, x) => a + x['Cuotas'], 0);
+      est.textContent = `Listo: ${tot} cuotas en ${r.hojas.length} fiduciantes.`;
+    } catch (e) {
+      est.innerHTML = aviso('bad', 'No se pudo armar el Excel: ' + esc(e.message || e));
+    }
+    b.disabled = false;
+  });
+
   // Consulta directa al BI (ClickHouse). Funciona solo desde la red de VALO y si el BI acepta pedidos de esta página.
   $('btnConsultarBI').addEventListener('click', async () => {
     const negocios = negociosClientes();
